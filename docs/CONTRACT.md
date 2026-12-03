@@ -14,6 +14,7 @@ Changing the contract means changing this page, the code and the tests in one co
 | [Live connection](#live-connection) | `live::kProtocol` | `mkcontract/Live.h`, `Client.h`, `Json.h` |
 | [Module list](#module-list) | none yet (new columns are appended) | `mkcontract/Modules.h` |
 | [Object kinds](#object-kinds) | `@format object-kinds <N>` | none (the engine writes it, MkRender reads it) |
+| [Composition systems](#composition-systems) | `@format systems <N>` | none (the engine writes it, MkRender reads it) |
 
 ## Text files
 
@@ -173,6 +174,32 @@ default 14
 | `flags` | field | `view` (outside the content hash), `readonly` (written by tools, shown not edited) |
 
 Readers ignore unknown keys and types (show the field as text). Without the file a tool shows field lines as text.
+
+## Composition systems
+
+`<project>/build/editor/systems.txt` lists the systems a project's game code registers, so MkRender can edit `assets/game.compose`
+(engine `docs/MODULES.md` "Composition") without the game's code. Written with `kinds.txt` (`scene::writeSystems`), under the same rules.
+
+```text
+@format systems 1
+
+system objects.trigger
+component
+event enter
+event exit
+
+system cooldown
+component
+event ready
+action use
+field length
+type float
+default 1
+```
+
+`system <name>` starts a system. `component` marks one a kind can use. `event <name>`, `action <name>`, `input <name>` and `output <name>` repeat
+(an input can be fed from an output of the same kind: the setting `<input> @<system>.<output>`). `field <path>` lines and
+their keys describe the system's settings, as under [Object kinds](#object-kinds).
 
 ## Module list
 
