@@ -134,7 +134,7 @@ Errors are `{"ok":false,"error":"…"}` with 409 (playing, game code not loaded,
 
 ### Agent service
 
-The editor adds `agent/` for the MCP bridge (`tools/MealKit-MCP`). It reads, runs the game and sets tuning in memory (never saved by the agent); it never changes scene objects or files. Responses are JSON; a request that can't be answered now is 409 with `{"ok":false,"error":"…"}`.
+The editor adds `agent/` for the MCP bridge (`tools/MealKit-MCP`); a game exe in a dev build serves the same paths (`build/live/game-<pid>.json`) except `play` and `stop` (409), and adds `GET agent/commands` (`{"commands":[{name,help}]}`) and `POST agent/command` (`line`, one dev command line, JSON result). It reads, runs the game and sets tuning in memory (never saved by the agent); it never changes scene objects or files. Responses are JSON; a request that can't be answered now is 409 with `{"ok":false,"error":"…"}`.
 
 | Path | Query / body | What |
 |---|---|---|
