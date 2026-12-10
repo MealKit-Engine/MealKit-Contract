@@ -134,14 +134,16 @@ Errors are `{"ok":false,"error":"…"}` with 409 (playing, game code not loaded,
 
 ### Agent service
 
-The editor adds `agent/` for the MCP bridge (`tools/MealKit-MCP`). Read + run only; it never changes tuning, scene objects or files. Responses are JSON; a request that can't be answered now is 409 with `{"ok":false,"error":"…"}`.
+The editor adds `agent/` for the MCP bridge (`tools/MealKit-MCP`). It reads, runs the game and sets tuning in memory (never saved by the agent); it never changes scene objects or files. Responses are JSON; a request that can't be answered now is 409 with `{"ok":false,"error":"…"}`.
 
 | Path | Query / body | What |
 |---|---|---|
-| `GET agent/state` | | `{"mode","scene","game","players","objects","timeline"?}` (`timeline`: paused, viewingPast, first, live, view; while playing) |
+| `GET agent/state` | | `{"mode","scene","game","players","objects","tuningDirty","timeline"?}` (`timeline`: paused, viewingPast, first, live, view; while playing) |
 | `GET agent/scene` | `type`, `limit` | `{"total","shown","objects":[{id,name,type,parent,position,model}]}` |
 | `GET agent/world` | `path` | `WorldState` fields `{"type","count","fields":{path:text}}`, only while playing |
-| `GET agent/tuning` | `path` | the same shape for `game.tuning` |
+| `GET agent/tuning` | `path`, `file=game\|view` | the same shape for `game.tuning` (or `view.tuning`) |
+| `POST agent/tuning/set` | `path`, `value`, `file=game\|view` | sets one value like the inspector (undoable, applied to the running game, unsaved; 409 for an unknown path or bad value) |
+| `POST agent/tuning/revert` | `file` | back to the file's values |
 | `GET agent/perf` | | latest batch: fps, frameMs, worstFrameMs, p99FrameMs, simMsPerTick, tick, drawCalls, instances |
 | `GET agent/log` | `lines`, `level=warn` | `{"lines":[…]}` recent log lines |
 | `POST agent/play`, `stop`, `pause`, `resume`, `step` | | run controls (`step` only while paused) |
