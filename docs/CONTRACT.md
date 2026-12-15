@@ -230,6 +230,7 @@ A scene edit as one line of text, and the rules that apply it to the text of a s
 | `delete` | `delete  <id>` | removes an entity (that has no children) |
 | `move` | `move  <id>  <before>` | the entity to the place in front of `<before>`, 0 = last (the order is the hierarchy order of the file) |
 | `elem` | `elem  <id>  <key>  <how>  <index>  <value>` | one element of a list in a `field` line (tile cells, path points), so two editors changing different elements keep both. `<how>` is two characters: `s` set, `i` insert before, `d` delete, then the character the list is divided by (`" "` for cells, `";"` for points). `<index>` counts from 0; set and delete need `index < size`, insert `index <= size`; otherwise the op is dropped. The inverse of a set is a set of the old element; of an insert a delete; of a delete an insert |
+| `asset` | `asset  <file>  <how>  <value>` | painted file data that is not in the scene text (brushes): `<file>` is the path as the scene field has it (`heightmap`, `splatmap`, `file`). `<how>`: `h` / `s` a rectangle of heightmap / splat samples (`"<size> <x0> <z0> <w> <h> <hex>"`, 4 / 8 hex digits per sample, so every editor writes the same values; the later op wins where two overlap), scatter `a` add (`"x y z yaw scale;..."`), `e` erase in a circle (`"cx cz radius"`), `c` clear, `r` put back at indices (`"idx x y z yaw scale;..."`), `x` remove at indices, `t` cut the last n. What an undo sends is again one of these (an erase is undone by `r`, an add by `t`). The session server keeps every `asset` op of the session and hands them to a newcomer after its welcome; the editors must start from the same files (the size is checked, the content is not) |
 
 Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Lines starting with `#` and empty lines are skipped.
 
@@ -264,6 +265,7 @@ Messages are one line each, parts separated by a tab, text parts written with `e
 | `welcome <peer> <seq> <idStart> <idCount> <peers> <scene text>` | joined; the scene has every op up to `seq` |
 | `resumed <peer> <seq> <peers>` | the answer to a `hello` with `lastSeq`: the op lines after `lastSeq` follow. The editor sends its unconfirmed ops again; the server ignores those it has (`cseq` counts per editor), their answers are in the replay |
 | `presence <peer> <name> <text>` | another editor's `presence`, to everybody else and to a newcomer for those already there; not numbered, not in the log. An empty name: that editor left |
+| `asset <op>` | after a `welcome`: one `asset` op of the session so far (not numbered), for each one the server has kept (at most 100000; more and newcomers are turned away until the session restarts). The headless server keeps them in memory only: the painted files are not saved by it |
 | `reject <reason>` | protocol, hash or token differs, or the log no longer reaches back to `lastSeq` (the last 20000 ops are kept) |
 | `op <seq> <peer> <cseq> <ok> <op>` | the next op in the server's order; `ok` 0: the rules dropped it (every editor drops it the same way) |
 | `ids <start> <count>` | a block of ids only this editor may use |

@@ -381,6 +381,7 @@ void testCoeditSession() {
             break;
         case ServerEvent::Kind::Ids: e.ids.add(ev.idStart, ev.idCount); break;
         case ServerEvent::Kind::Peers: e.peers = ev.peers; break;
+        default: break;
         }
     };
     const auto drain = [&](Editor& e) {
@@ -451,6 +452,46 @@ void testCoeditSession() {
 }
 
 // List elements (tile cells, path points), who is where, and a server that learns the editor version from the first editor
+// Asset ops (brush data): text round trip, kept by the server, handed to a newcomer after the welcome
+void testCoeditAssets() {
+    using namespace coedit;
+    Op op;
+    op.type = OpType::Asset;
+    op.key = "terrain/a b.png";
+    op.how = "h";
+    op.value = "129 3 4 2 1\n0001 ffff";
+    Op back;
+    std::string error;
+    CHECK(parseOp(opText(op), back, error) && back == op);
+    CHECK(!parseOp("asset\tf\tz\tv", back, error)); // unknown how
+    CHECK(!parseOp("asset\tf\thh\tv", back, error));
+    Doc doc;
+    CHECK(doc.parse("# MealKit scene\n@format scene 5\n", error));
+    const std::string before = doc.text();
+    CHECK(doc.apply(op) && doc.text() == before);
+
+    Server server("# MealKit scene\n@format scene 5\n", "h");
+    auto join = [&](uint32_t transport, const std::string& id) { return server.receive(transport, helloLine("h", "x", {}, id)); };
+    join(1, "a");
+    server.receive(1, opLine(1, op));
+    Op erase = op;
+    erase.how = "e";
+    erase.value = "1 2 3";
+    server.receive(1, opLine(2, erase));
+    CHECK(server.assetOps() == 2);
+    const auto out = join(2, "b");
+    size_t assets = 0;
+    bool welcomeFirst = !out.empty() && out[0].line.rfind("welcome", 0) == 0;
+    for (const auto& o : out) {
+        ServerEvent e;
+        if (o.peer == 2 && parseServerLine(o.line, e, error) && e.kind == ServerEvent::Kind::Asset) {
+            CHECK(assets == 0 ? e.op == op : e.op == erase);
+            ++assets;
+        }
+    }
+    CHECK(welcomeFirst && assets == 2);
+}
+
 void testCoeditElems() {
     using namespace coedit;
     Doc d;
@@ -695,6 +736,7 @@ int main() {
     testCoedit();
     testCoeditSession();
     testCoeditElems();
+    testCoeditAssets();
     testCoeditResume();
     testCoeditNet();
     testCoeditNetBothWays();
