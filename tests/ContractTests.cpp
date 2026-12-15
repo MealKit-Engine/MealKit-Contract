@@ -1,6 +1,7 @@
 // mkcontract tests (no network, no window): writes a fake user folder, tools and live info files under the build folder and reads them back.
 //   mkcontract_tests   PASS or FAILED at the end
 #include "mkcontract/Client.h"
+#include "mkcontract/Coedit.h"
 #include "mkcontract/Files.h"
 #include "mkcontract/Json.h"
 #include "mkcontract/Live.h"
@@ -234,6 +235,101 @@ void testModules() {
     CHECK(hasTag("gameplay timer ui", "timer") && hasTag("ui", "ui") && !hasTag("gameplay timers", "timer") && !hasTag("", "ui"));
 }
 
+
+// The scene text a tool's writer produces (MkRender writeScene): header lines, then entity blocks, "field" lines last
+const char* const kScene =
+    "# MealKit scene\n@format scene 5\n\n"
+    "sun 0.4 0.8 0.3\nsunColor 1 0.95 0.85\nsky 0.18 0.36 0.85\ngroundColor 0.2 0.17 0.14\nfog 0.55 0.7 0.95 0.003\n"
+    "post toneMapping true\npost exposure 0\npost lut \n"
+    "\nentity\nid 1\nname Floor\nkind solid\nposition 0 0 0\nrotation 0 0 0 1\nscale 10 1 10\ncolor FFC8C8C8\nflags 0\nend\n"
+    "\nentity\nid 2\nname Crate\nkind solid\nparent 1\nfolder Props\nposition 1 2 3\nrotation 0 0 0 1\nscale 1 1 1\nmodel crate.glb\ncolor FFFFFFFF\nflags 0\n"
+    "field mass 2\nfield tag \nend\n"
+    "\nentity\nid 5\nname Lamp\nkind point_light\nposition 0 4 0\nrotation 0 0 0 1\nscale 1 1 1\ncolor FFFFFFFF\nflags 0\nend\n";
+
+void testCoedit() {
+    using namespace coedit;
+    Doc doc;
+    std::string error;
+    CHECK(doc.parse(kScene, error));
+    CHECK(doc.text() == kScene); // byte for byte
+    CHECK(doc.entityCount() == 3 && doc.has(2) && !doc.has(3) && doc.value(2, "position") == "1 2 3" && doc.value(0, "post exposure") == "0");
+    CHECK(doc.hasLine(2, "field tag") && doc.value(2, "field tag").empty() && !doc.hasLine(1, "parent"));
+    CHECK(!doc.parse("hello\n", error) && !error.empty());
+    CHECK(!doc.parse("@format scene 5\nentity\nid 1\n", error));
+
+    // Ops as text
+    const Op odd{OpType::Set, 2, "field note", "a\tb\nc\\d\r"};
+    Op back;
+    CHECK(parseOp(opText(odd), back, error) && back == odd);
+    CHECK(opText({OpType::Set, 0, "sun", "1 2 3"}) == "set\tenv\tsun\t1 2 3");
+    std::vector<Op> ops = {odd, {OpType::Unset, 2, "folder", {}, 0}, {OpType::Create, 9, {}, "entity\nid 9\nend\n", 1}, {OpType::Delete, 5, {}, {}, 0}, {OpType::Move, 2, {}, {}, 1}};
+    std::vector<Op> parsed;
+    CHECK(parseOps("# comment\n" + opsText(ops) + "\n", parsed, error) && parsed == ops);
+    CHECK(!parseOps("bogus\t1\n", parsed, error) && error.find("line 1") == 0);
+    CHECK(!parseOp("set\tx\tkey\tv", back, error) && !parseOp("delete\t0", back, error));
+
+    // Rules
+    std::string why;
+    Doc d = doc;
+    CHECK(d.apply({OpType::Set, 2, "position", "4 5 6"}) && d.value(2, "position") == "4 5 6");
+    CHECK(!d.apply({OpType::Set, 77, "position", "0 0 0"}, &why) && !why.empty());                // no such entity
+    CHECK(!d.apply({OpType::Set, 1, "parent", "2"}, &why));                                        // cycle: 2 is a child of 1
+    CHECK(!d.apply({OpType::Set, 2, "parent", "2"}) && !d.apply({OpType::Set, 2, "parent", "40"})); // itself, missing
+    CHECK(d.apply({OpType::Set, 5, "parent", "2"}) && d.value(5, "parent") == "2");
+    CHECK(d.apply({OpType::Set, 5, "parent", "0"}) && !d.hasLine(5, "parent"));
+    CHECK(d.apply({OpType::Set, 5, "model", "lamp.glb"}) && d.entityText(5).find("model lamp.glb\ncolor") != std::string::npos); // kept in the writer's order
+    CHECK(d.apply({OpType::Set, 5, "field range", "8"}) && d.apply({OpType::Set, 5, "field range", "9"}) && d.value(5, "field range") == "9");
+    CHECK(d.apply({OpType::Unset, 5, "field range", {}}) && !d.hasLine(5, "field range"));
+    // A field line comes back where it was: before = N puts it in front of the N-th field line
+    CHECK(d.apply({OpType::Set, 2, "field first", "1", 1}) && d.apply({OpType::Set, 2, "field mid", "2", 2}) && d.apply({OpType::Set, 2, "field far", "3", 99}));
+    CHECK(d.entityText(2).find("flags 0\nfield first 1\nfield mid 2\nfield mass 2\nfield tag \nfield far 3\nend") != std::string::npos);
+    CHECK(d.apply({OpType::Set, 2, "field first", "9", 3}) && d.value(2, "field first") == "9"); // there already: the value only
+    CHECK(opText({OpType::Set, 2, "field x", "v", 4}) == "set\t2\tfield x\tv\t4" && parseOp("set\t2\tfield x\tv\t4", back, error) && back.before == 4);
+    CHECK(!d.apply({OpType::Unset, 5, "position", {}}) && !d.apply({OpType::Set, 5, "id", "9"}) && !d.apply({OpType::Set, 5, "bogus", "1"}));
+    CHECK(d.apply({OpType::Set, 0, "hdri", "sky.hdr"}) && d.apply({OpType::Set, 0, "hdriIntensity", "1"}) && d.apply({OpType::Set, 0, "hdriRotation", "0"}));
+    CHECK(d.text().find("fog 0.55 0.7 0.95 0.003\nhdri sky.hdr\nhdriIntensity 1\nhdriRotation 0\npost toneMapping") != std::string::npos);
+    CHECK(d.apply({OpType::Unset, 0, "hdri", {}}) && !d.apply({OpType::Unset, 0, "sun", {}}));
+    CHECK(d.text().find("hdri") == std::string::npos && !d.hasLine(0, "hdriIntensity")); // written only with hdri
+    CHECK(!d.apply({OpType::Unset, 0, "hdriIntensity", {}}) && d.apply({OpType::Set, 0, "hdriRotation", "30"}));
+    CHECK(d.apply({OpType::Set, 0, "hdri", "b.hdr"}) && d.value(0, "hdriIntensity") == "1" && d.value(0, "hdriRotation") == "30"); // defaults and the last value
+    Doc fresh = doc; // the same state through a text that has no hdri
+    CHECK(fresh.apply({OpType::Set, 0, "hdri", "c.hdr"}) && fresh.text().find("hdri c.hdr\nhdriIntensity 1\nhdriRotation 0\npost") != std::string::npos);
+
+    // Create, Delete (children go to the top level), Move
+    Doc c = doc;
+    CHECK(c.apply({OpType::Create, 3, {}, "entity\nid 3\nname New\nkind solid\nparent 99\nposition 0 0 0\nrotation 0 0 0 1\nscale 1 1 1\ncolor FFFFFFFF\nflags 0\nend\n", 2}));
+    CHECK((c.ids() == std::vector<uint32_t>{1, 3, 2, 5}) && !c.hasLine(3, "parent")); // before 2; the parent that isn't there is left out
+    CHECK(!c.apply({OpType::Create, 3, {}, "entity\nid 3\nend\n", 0}) && !c.apply({OpType::Create, 0, {}, "entity\nend\n", 0})); // taken, id 0
+    CHECK(!c.apply({OpType::Create, 8, {}, "id 8\n", 0}));                                       // no entity block
+    CHECK(c.apply({OpType::Create, 8, {}, "entity\nname Tail\nend\n", 777}) && c.ids().back() == 8 && c.nextId(5) == 8 && c.nextId(8) == 0);
+    CHECK(c.apply({OpType::Delete, 1, {}, ""}) && !c.has(1) && !c.hasLine(2, "parent")); // the child stays, at the top level
+    CHECK(!c.apply({OpType::Delete, 1, {}, ""}));
+    CHECK(c.apply({OpType::Move, 5, {}, "", 3}) && c.ids().front() == 5);
+    CHECK(c.apply({OpType::Move, 5, {}, "", 0}) && c.ids().back() == 5 && !c.apply({OpType::Move, 5, {}, "", 123}) && !c.apply({OpType::Move, 123, {}, "", 0}));
+
+    // The inverse of a Delete is a Create of its text in front of the next entity (what an undo sends)
+    Doc u = doc;
+    const std::string block = u.entityText(2);
+    const uint32_t next = u.nextId(2);
+    CHECK(next == 5 && u.apply({OpType::Delete, 2, {}, "", 0}));
+    CHECK(u.apply({OpType::Create, 2, {}, block, next}));
+    CHECK(u.text().find("parent 1\nfolder Props") != std::string::npos); // the child's parent line came back with the block
+    CHECK(u.text() == doc.text());
+
+    // Converging: the same ops in the same order give the same text, and the text reads back the same
+    Doc a = doc, b = doc;
+    for (const Op& op : {Op{OpType::Set, 1, "scale", "2 2 2", 0}, Op{OpType::Delete, 2, {}, "", 0}, Op{OpType::Set, 2, "scale", "9 9 9", 0}, Op{OpType::Set, 5, "name", "Lamp 2", 0}}) {
+        a.apply(op);
+        b.apply(op);
+    }
+    Doc again;
+    CHECK(a.text() == b.text() && again.parse(a.text(), error) && again.text() == a.text());
+    CHECK(a.difference(b).empty() && !a.difference(doc).empty() && a.difference(doc).find("entity 2: only in the second") != std::string::npos);
+    Doc e1 = doc, e2 = doc;
+    e2.apply({OpType::Set, 1, "position", "0 1 0", 0});
+    CHECK(e1.difference(e2) == "entity 1 position: '0 0 0' | '0 1 0'\n");
+}
+
 } // namespace
 
 int main() {
@@ -249,6 +345,7 @@ int main() {
     testJson();
     testLive(root);
     testModules();
+    testCoedit();
 
     fs::remove_all(root, ec);
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);

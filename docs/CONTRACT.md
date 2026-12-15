@@ -218,6 +218,31 @@ default 1
 (an input can be fed from an output of the same kind: the setting `<input> @<system>.<output>`). `field <path>` lines and
 their keys describe the system's settings, as under [Object kinds](#object-kinds).
 
+## Co-edit ops
+
+A scene edit as one line of text, and the rules that apply it to the text of a scene (`mkcontract/Coedit.h`, namespace `mkcontract::coedit`; scene "format 5"). The ops say what the result is ("this line is now that value"), not what the user did, so the same ops in the same order give the same scene text in every tool. The editor records them as it edits (its undo is built from them); a session (later) sends them through an ordering server.
+
+| op | line (tab separated) | meaning |
+|---|---|---|
+| `set` | `set  <id or env>  <key>  <value>  [<before>]` | one line of an entity, or of the scene header (`env`). Keys: `name kind parent folder position rotation scale model color flags`, `field <path>`; header: `sun sunColor sky groundColor fog hdri hdriIntensity hdriRotation`, `post <name>`. The value is the text after the key. A `field` line that isn't there yet goes last; with `<before>` N (>= 1) it goes in front of the N-th field line (what an undo of an `unset` sends) |
+| `unset` | `unset  <id or env>  <key>` | removes a line that may be absent: `parent folder model`, a `field`, `hdri` |
+| `create` | `create  <id>  <before>  <block>` | a whole entity (`entity ... end`); it comes in front of entity `<before>`, 0 = last |
+| `delete` | `delete  <id>` | removes an entity |
+| `move` | `move  <id>  <before>` | the entity to the place in front of `<before>`, 0 = last (the order is the hierarchy order of the file) |
+
+Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Lines starting with `#` and empty lines are skipped.
+
+`Doc` holds a scene as lines and writes it back byte for byte as the tools' scene writers do (key order `id name kind parent folder position rotation scale model color flags`, then `field` lines in their order). `Doc::apply(op)` returns false when a rule drops the op; the rules are part of the contract, so every copy converges:
+
+- an op on an entity that isn't there is dropped; an entity's `id` never changes; a line every entity has (`name position ...`) can't be unset;
+- `set parent` to an entity that isn't there, or to the entity itself or one of its descendants, is dropped; `set parent 0` is `unset parent`;
+- `create` with an id that exists (or 0) is dropped; a `parent` in its block that isn't there is left out; a `before` that isn't there means last;
+- `delete` takes the `parent` line off the entity's children (they go to the top level); deleting a subtree is one `delete` per entity, children first;
+- `move` in front of an entity that isn't there is dropped.
+- `hdriIntensity` (default 1) and `hdriRotation` (default 0) always have a value and can't be unset, but the file has them only while `hdri` is there: a document without `hdri` keeps their last values and doesn't write them.
+
+An op's inverse (what undo sends): `set` back to the old value, or `unset` if the line wasn't there; `create` of an entity is `delete`; `delete` is a `create` of the entity's text in front of `Doc::nextId(id)`; `move` back in front of the old next entity.
+
 ## Module list
 
 The engine's `tools\module.ps1 search -Tsv -Project <folder>` prints the project's source modules and the registry list for the editor and MealKit Manager:
