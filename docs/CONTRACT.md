@@ -227,7 +227,7 @@ A scene edit as one line of text, and the rules that apply it to the text of a s
 | `set` | `set  <id or env>  <key>  <value>  [<before>]` | one line of an entity, or of the scene header (`env`). Keys: `name kind parent folder position rotation scale model color flags`, `field <path>`; header: `sun sunColor sky groundColor fog hdri hdriIntensity hdriRotation`, `post <name>`. The value is the text after the key. A `field` line that isn't there yet goes last; with `<before>` N (>= 1) it goes in front of the N-th field line (what an undo of an `unset` sends) |
 | `unset` | `unset  <id or env>  <key>` | removes a line that may be absent: `parent folder model`, a `field`, `hdri` |
 | `create` | `create  <id>  <before>  <block>` | a whole entity (`entity ... end`); it comes in front of entity `<before>`, 0 = last |
-| `delete` | `delete  <id>` | removes an entity |
+| `delete` | `delete  <id>` | removes an entity (that has no children) |
 | `move` | `move  <id>  <before>` | the entity to the place in front of `<before>`, 0 = last (the order is the hierarchy order of the file) |
 
 Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Lines starting with `#` and empty lines are skipped.
@@ -237,11 +237,34 @@ Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Line
 - an op on an entity that isn't there is dropped; an entity's `id` never changes; a line every entity has (`name position ...`) can't be unset;
 - `set parent` to an entity that isn't there, or to the entity itself or one of its descendants, is dropped; `set parent 0` is `unset parent`;
 - `create` with an id that exists (or 0) is dropped; a `parent` in its block that isn't there is left out; a `before` that isn't there means last;
-- `delete` takes the `parent` line off the entity's children (they go to the top level); deleting a subtree is one `delete` per entity, children first;
+- `delete` of an entity that still has children is dropped: the editor first moves them (`unset parent`) or deletes them, children first, so every op can be undone by one op;
 - `move` in front of an entity that isn't there is dropped.
 - `hdriIntensity` (default 1) and `hdriRotation` (default 0) always have a value and can't be unset, but the file has them only while `hdri` is there: a document without `hdri` keeps their last values and doesn't write them.
 
 An op's inverse (what undo sends): `set` back to the old value, or `unset` if the line wasn't there; `create` of an entity is `delete`; `delete` is a `create` of the entity's text in front of `Doc::nextId(id)`; `move` back in front of the old next entity.
+
+## Co-edit session
+
+`mkcontract/CoeditSession.h` (library `mkcontract`) and `mkcontract/CoeditNet.h` (library `mkcontract_client`, sockets). Editors that share a scene send their ops (see "Co-edit ops") to one ordering server, which numbers them and sends every op to everybody, the sender too. Each editor applies the ops in that order with the same rules, so all copies converge. An editor keeps the ops the server has not confirmed yet on top of the confirmed scene: when another editor's op comes, it takes its own unconfirmed ops off, applies the other op, and puts them on again.
+
+Messages are one line each, parts separated by a tab, text parts written with `escapeText`:
+
+| Editor to server | Meaning |
+|---|---|
+| `hello <proto> <hash> <name>` | join; `hash` must be equal for every editor (editor version and object kinds) |
+| `op <cseq> <op>` | a change; `cseq` counts the editor's own ops from 1 |
+| `ids` | ask for another block of ids for new objects |
+| `bye` | leave |
+
+| Server to editor | Meaning |
+|---|---|
+| `welcome <peer> <seq> <idStart> <idCount> <peers> <scene text>` | joined; the scene has every op up to `seq` |
+| `reject <reason>` | protocol or hash differs |
+| `op <seq> <peer> <cseq> <ok> <op>` | the next op in the server's order; `ok` 0: the rules dropped it (every editor drops it the same way) |
+| `ids <start> <count>` | a block of ids only this editor may use |
+| `peers <n>` | how many editors are in |
+
+`Server` is transport-agnostic (`receive(peer, line)` returns lines for peers); `net::Listener` / `net::Connection` carry the lines over TCP on 127.0.0.1, non-blocking, polled once per frame. An op the rules drop (`delete` of an entity that still has children, `create` with a taken id...) is still numbered, with `ok` 0.
 
 ## Module list
 

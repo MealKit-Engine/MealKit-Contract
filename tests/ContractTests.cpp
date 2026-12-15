@@ -2,6 +2,8 @@
 //   mkcontract_tests   PASS or FAILED at the end
 #include "mkcontract/Client.h"
 #include "mkcontract/Coedit.h"
+#include "mkcontract/CoeditNet.h"
+#include "mkcontract/CoeditSession.h"
 #include "mkcontract/Files.h"
 #include "mkcontract/Json.h"
 #include "mkcontract/Live.h"
@@ -11,9 +13,13 @@
 #include "mkcontract/User.h"
 
 #include <cctype>
+#include <chrono>
+#include <map>
+#include <deque>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -302,7 +308,8 @@ void testCoedit() {
     CHECK(!c.apply({OpType::Create, 3, {}, "entity\nid 3\nend\n", 0}) && !c.apply({OpType::Create, 0, {}, "entity\nend\n", 0})); // taken, id 0
     CHECK(!c.apply({OpType::Create, 8, {}, "id 8\n", 0}));                                       // no entity block
     CHECK(c.apply({OpType::Create, 8, {}, "entity\nname Tail\nend\n", 777}) && c.ids().back() == 8 && c.nextId(5) == 8 && c.nextId(8) == 0);
-    CHECK(c.apply({OpType::Delete, 1, {}, ""}) && !c.has(1) && !c.hasLine(2, "parent")); // the child stays, at the top level
+    CHECK(!c.apply({OpType::Delete, 1, {}, ""}, &why) && why.find("children") != std::string::npos); // 2 is its child
+    CHECK(c.apply({OpType::Unset, 2, "parent", {}, 0}) && c.apply({OpType::Delete, 1, {}, ""}) && !c.has(1) && !c.hasLine(2, "parent"));
     CHECK(!c.apply({OpType::Delete, 1, {}, ""}));
     CHECK(c.apply({OpType::Move, 5, {}, "", 3}) && c.ids().front() == 5);
     CHECK(c.apply({OpType::Move, 5, {}, "", 0}) && c.ids().back() == 5 && !c.apply({OpType::Move, 5, {}, "", 123}) && !c.apply({OpType::Move, 123, {}, "", 0}));
@@ -330,6 +337,199 @@ void testCoedit() {
     CHECK(e1.difference(e2) == "entity 1 position: '0 0 0' | '0 1 0'\n");
 }
 
+// The ordering server with two editors that keep the scene as a Doc: random ops of every kind from both, delivered in random interleavings
+void testCoeditSession() {
+    using namespace coedit;
+    Server server(kScene, "hash1");
+    CHECK(server.valid());
+    struct Editor {
+        uint32_t peer = 0;
+        Doc doc;
+        IdPool ids;
+        uint32_t cseq = 0;
+        std::deque<std::string> inbox; // server -> editor, in order
+        uint64_t applied = 0;
+        uint32_t peers = 0;
+        bool welcomed = false, rejected = false;
+    };
+    Editor a, b;
+    a.peer = 1;
+    b.peer = 2;
+    const auto route = [&](const std::vector<Server::Out>& out) {
+        for (const Server::Out& o : out) (o.peer == 1 ? a : b).inbox.push_back(o.line);
+    };
+    const auto deliver = [&](Editor& e) {
+        const std::string line = e.inbox.front();
+        e.inbox.pop_front();
+        ServerEvent ev;
+        std::string error;
+        CHECK(parseServerLine(line, ev, error));
+        switch (ev.kind) {
+        case ServerEvent::Kind::Welcome:
+            CHECK(e.doc.parse(ev.text, error));
+            e.ids.add(ev.idStart, ev.idCount);
+            e.applied = ev.seq;
+            e.welcomed = true;
+            e.peers = ev.peers;
+            break;
+        case ServerEvent::Kind::Reject: e.rejected = true; break;
+        case ServerEvent::Kind::Op:
+            CHECK(ev.seq == e.applied + 1); // numbers come in order, none missing
+            e.applied = ev.seq;
+            CHECK(e.doc.apply(ev.op) == ev.ok); // the same rules give the same verdict
+            break;
+        case ServerEvent::Kind::Ids: e.ids.add(ev.idStart, ev.idCount); break;
+        case ServerEvent::Kind::Peers: e.peers = ev.peers; break;
+        }
+    };
+    const auto drain = [&](Editor& e) {
+        while (!e.inbox.empty()) deliver(e);
+    };
+
+    // A third editor with other kinds is turned away; the two with the same hash join
+    CHECK(server.receive(9, helloLine("other", "x")).front().line.rfind("reject", 0) == 0 && server.participants() == 0);
+    route(server.receive(1, helloLine("hash1", "A")));
+    drain(a);
+    route(server.receive(2, helloLine("hash1", "B")));
+    drain(b);
+    drain(a);
+    CHECK(a.welcomed && b.welcomed && a.peers == 2 && b.peers == 2 && server.participants() == 2);
+    CHECK(a.doc.text() == kScene && b.doc.text() == kScene);
+    CHECK(a.ids.left() == 1000 && b.ids.left() == 1000);
+    const uint32_t firstA = a.ids.take(), firstB = b.ids.take();
+    CHECK(firstA >= 6 && firstB >= firstA + 1000); // after the highest id of the scene, blocks apart
+
+    std::mt19937 rng(7);
+    const auto pick = [&](size_t n) { return static_cast<size_t>(rng() % n); };
+    const char* const keys[] = {"name", "position", "folder", "model", "color", "field mass", "field tag", "field a.b"};
+    const auto randomOp = [&](Editor& e) {
+        const std::vector<uint32_t> ids = e.doc.ids();
+        const uint32_t id = ids.empty() ? 0 : ids[pick(ids.size())];
+        Op op;
+        switch (pick(9)) {
+        case 0: // a block of new entities: the id comes from the editor's own range
+        case 1: {
+            const uint32_t fresh = e.ids.take();
+            if (e.ids.left() < 50) route(server.receive(e.peer, idsLine()));
+            op = {OpType::Create, fresh, {}, "entity\nid " + std::to_string(fresh) + "\nname N" + std::to_string(fresh) + "\nkind solid\nposition 1 2 3\nrotation 0 0 0 1\nscale 1 1 1\ncolor FFFFFFFF\nflags 0\nend\n", ids.empty() || pick(2) ? 0 : ids[pick(ids.size())]};
+            break;
+        }
+        case 2: op = {OpType::Delete, id, {}, {}, 0}; break;
+        case 3: op = {OpType::Set, id, "parent", std::to_string(ids.empty() ? 0 : ids[pick(ids.size())]), 0}; break;
+        case 4: op = {OpType::Move, id, {}, {}, pick(2) ? 0 : ids[pick(ids.size())]}; break;
+        case 5: op = {OpType::Unset, id, keys[pick(8)], {}, 0}; break;
+        default: op = {OpType::Set, id, keys[pick(8)], std::to_string(rng() % 100) + " 1 1", 0}; break;
+        }
+        if (op.id == 0 && op.type != OpType::Create) op.type = OpType::Set, op.key = "sun", op.value = "1 1 1";
+        route(server.receive(e.peer, opLine(++e.cseq, op)));
+    };
+    for (int sent = 0; sent < 2000;) { // 1000 ops each, in a random mix with the deliveries
+        Editor& e = pick(2) ? a : b;
+        if (pick(3) == 0 && !e.inbox.empty()) {
+            deliver(e);
+            continue;
+        }
+        randomOp(e);
+        ++sent;
+    }
+    drain(a);
+    drain(b);
+    CHECK(server.seq() > 1900); // ids requests don't count
+    CHECK(a.doc.text() == server.doc().text() && b.doc.text() == server.doc().text());
+    CHECK(server.opsDropped() > 0); // the stale ops hit the rules
+    Doc reread;
+    std::string error;
+    CHECK(reread.parse(server.doc().text(), error) && reread.text() == server.doc().text());
+
+    // Somebody joining later gets the scene as it is, and leaving is told to the others
+    route(server.receive(3, helloLine("hash1", "C")));
+    CHECK(server.participants() == 3);
+    route(server.disconnect(3));
+    drain(a);
+    CHECK(a.peers == 2 && server.participants() == 2);
+}
+
+// The server and two editors over real sockets on this computer: a scene bigger than a socket buffer comes through, an op goes round in well under a second
+void testCoeditNet() {
+    using namespace coedit;
+    std::string bigScene = kScene;
+    for (int i = 0; i < 4000; ++i)
+        bigScene += "\nentity\nid " + std::to_string(100 + i) + "\nname Filler " + std::to_string(i) + "\nkind solid\nposition 1 2 3\nrotation 0 0 0 1\nscale 1 1 1\ncolor FFFFFFFF\nflags 0\nfield pad 0123456789012345678901234567890123456789\nend\n";
+    Server server(bigScene, "h");
+    CHECK(server.valid());
+    net::Listener listener;
+    std::string error;
+    CHECK(listener.listen(0, error) && listener.port() != 0);
+    net::Connection a, b;
+    CHECK(a.connect("127.0.0.1", listener.port(), 1000, error));
+    CHECK(b.connect("localhost", listener.port(), 1000, error));
+    net::Connection none;
+    CHECK(!none.connect("127.0.0.1", 1, 300, error) && !error.empty()); // nobody there
+    CHECK(!none.connect("not an address", 1, 300, error));
+    std::map<uint32_t, net::Connection> peers;
+    uint32_t nextPeer = 1;
+    const auto serve = [&]() { // one round of the host's work
+        for (net::Connection& c : listener.accept()) peers[nextPeer++] = std::move(c);
+        for (auto it = peers.begin(); it != peers.end();) {
+            for (const std::string& line : it->second.poll())
+                for (const Server::Out& o : server.receive(it->first, line))
+                    if (auto to = peers.find(o.peer); to != peers.end()) to->second.send(o.line);
+            if (!it->second.open()) {
+                for (const Server::Out& o : server.disconnect(it->first))
+                    if (auto to = peers.find(o.peer); to != peers.end()) to->second.send(o.line);
+                it = peers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    };
+    struct Side {
+        explicit Side(net::Connection& l) : link(l) {}
+        net::Connection& link;
+        Doc doc;
+        uint64_t seq = 0;
+        bool joined = false;
+        std::chrono::steady_clock::time_point seen{};
+    };
+    Side sa(a), sb(b);
+    const auto step = [&](Side& s) {
+        for (const std::string& line : s.link.poll()) {
+            ServerEvent ev;
+            std::string err;
+            CHECK(parseServerLine(line, ev, err));
+            if (ev.kind == ServerEvent::Kind::Welcome) {
+                CHECK(s.doc.parse(ev.text, err));
+                s.joined = true;
+            } else if (ev.kind == ServerEvent::Kind::Op) {
+                s.doc.apply(ev.op);
+                s.seq = ev.seq;
+                s.seen = std::chrono::steady_clock::now();
+            }
+        }
+    };
+    const auto spin = [&](auto&& done) {
+        const auto start = std::chrono::steady_clock::now();
+        while (!done() && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) {
+            serve();
+            step(sa);
+            step(sb);
+        }
+        return done();
+    };
+    a.send(helloLine("h", "A"));
+    b.send(helloLine("h", "B"));
+    CHECK(spin([&] { return sa.joined && sb.joined; }));
+    CHECK(sa.doc.entityCount() == 4003 && sb.doc.text() == sa.doc.text() && sa.doc.text() == server.doc().text());
+    const auto sent = std::chrono::steady_clock::now();
+    a.send(opLine(1, {OpType::Set, 2, "position", "5 5 5", 0}));
+    CHECK(spin([&] { return sa.seq == 1 && sb.seq == 1; }));
+    const double ms = std::chrono::duration<double, std::milli>(sb.seen - sent).count();
+    CHECK(ms < 500 && sb.doc.value(2, "position") == "5 5 5" && sa.doc.text() == sb.doc.text());
+    std::printf("  op from one editor seen by the other after %.1f ms\n", ms);
+    b.close();
+    CHECK(spin([&] { return server.participants() == 1; }));
+}
+
 } // namespace
 
 int main() {
@@ -346,6 +546,8 @@ int main() {
     testLive(root);
     testModules();
     testCoedit();
+    testCoeditSession();
+    testCoeditNet();
 
     fs::remove_all(root, ec);
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);
