@@ -251,20 +251,22 @@ Messages are one line each, parts separated by a tab, text parts written with `e
 
 | Editor to server | Meaning |
 |---|---|
-| `hello <proto> <hash> <name>` | join; `hash` must be equal for every editor (editor version and object kinds) |
+| `hello <proto> <hash> <name> <token> <clientId> <lastSeq>` | join; `hash` must be equal for every editor (editor version and object kinds), `token` is the room token (empty when the host does not ask for one). `lastSeq` empty: a new editor; a number: the editor was in this session before (same `clientId`) and got ops up to it |
 | `op <cseq> <op>` | a change; `cseq` counts the editor's own ops from 1 |
 | `ids` | ask for another block of ids for new objects |
+| `ping` | answered with `peers`: shows the line is alive |
 | `bye` | leave |
 
 | Server to editor | Meaning |
 |---|---|
 | `welcome <peer> <seq> <idStart> <idCount> <peers> <scene text>` | joined; the scene has every op up to `seq` |
-| `reject <reason>` | protocol or hash differs |
+| `resumed <peer> <seq> <peers>` | the answer to a `hello` with `lastSeq`: the op lines after `lastSeq` follow. The editor sends its unconfirmed ops again; the server ignores those it has (`cseq` counts per editor), their answers are in the replay |
+| `reject <reason>` | protocol, hash or token differs, or the log no longer reaches back to `lastSeq` (the last 20000 ops are kept) |
 | `op <seq> <peer> <cseq> <ok> <op>` | the next op in the server's order; `ok` 0: the rules dropped it (every editor drops it the same way) |
 | `ids <start> <count>` | a block of ids only this editor may use |
 | `peers <n>` | how many editors are in |
 
-`Server` is transport-agnostic (`receive(peer, line)` returns lines for peers); `net::Listener` / `net::Connection` carry the lines over TCP on 127.0.0.1, non-blocking, polled once per frame. An op the rules drop (`delete` of an entity that still has children, `create` with a taken id...) is still numbered, with `ok` 0.
+`Server` is transport-agnostic (`receive(peer, line)` returns lines for peers); `net::Listener` / `net::Connection` carry the lines over TCP on 127.0.0.1, non-blocking, polled once per frame. `peer` in `welcome` and `op` is the editor's number in the session; it stays the same over a reconnect. `net::Listener::listen(port, error, lan)` listens on 127.0.0.1 only, or on every network card when `lan` is set (then use a room token). An op the rules drop (`delete` of an entity that still has children, `create` with a taken id...) is still numbered, with `ok` 0.
 
 ## Module list
 

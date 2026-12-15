@@ -449,6 +449,65 @@ void testCoeditSession() {
     CHECK(a.peers == 2 && server.participants() == 2);
 }
 
+// Leaving and coming back: the editor gets the ops it missed, its own op that was already numbered is not numbered twice,
+// a wrong token or a log that no longer reaches back is refused
+void testCoeditResume() {
+    using namespace coedit;
+    Server server(kScene, "h", 1000, "secret");
+    CHECK(server.valid());
+    const auto first = [](const std::vector<Server::Out>& out, uint32_t peer, ServerEvent::Kind kind, ServerEvent& ev) {
+        for (const Server::Out& o : out) {
+            std::string error;
+            if (o.peer == peer && parseServerLine(o.line, ev, error) && ev.kind == kind) return true;
+        }
+        return false;
+    };
+    ServerEvent ev;
+    CHECK(first(server.receive(1, helloLine("h", "A", "wrong", "ca")), 1, ServerEvent::Kind::Reject, ev) && ev.text == "wrong room token");
+    CHECK(server.participants() == 0);
+    ServerEvent wa, wb;
+    CHECK(first(server.receive(1, helloLine("h", "A", "secret", "ca")), 1, ServerEvent::Kind::Welcome, wa));
+    CHECK(first(server.receive(2, helloLine("h", "B", "secret", "cb")), 2, ServerEvent::Kind::Welcome, wb) && wa.peer != wb.peer);
+    // A sends two ops; the server numbers them; A's connection breaks before it reads the answers
+    server.receive(1, opLine(1, {OpType::Set, 2, "position", "1 1 1", 0}));
+    server.receive(1, opLine(2, {OpType::Set, 2, "name", "A", 0}));
+    server.disconnect(1);
+    CHECK(server.participants() == 1);
+    server.receive(2, opLine(1, {OpType::Set, 2, "color", "FF0000FF", 0})); // B goes on meanwhile
+    // A comes back (last op it saw: the welcome's seq) and sends everything unconfirmed again
+    std::vector<Server::Out> back = server.receive(3, helloLine("h", "A", "secret", "ca", static_cast<int64_t>(wa.seq)));
+    ServerEvent resumed;
+    CHECK(first(back, 3, ServerEvent::Kind::Resumed, resumed) && resumed.peer == wa.peer && resumed.seq == server.seq() && resumed.peers == 2);
+    size_t replayed = 0;
+    for (const Server::Out& o : back) {
+        std::string error;
+        ServerEvent e;
+        if (o.peer == 3 && parseServerLine(o.line, e, error) && e.kind == ServerEvent::Kind::Op) {
+            ++replayed;
+            CHECK(e.seq == wa.seq + replayed);
+        }
+    }
+    CHECK(replayed == 3); // A's two ops (answers) and B's one
+    const uint64_t before = server.seq();
+    CHECK(server.receive(3, opLine(1, {OpType::Set, 2, "position", "1 1 1", 0})).empty()); // sent again: ignored
+    CHECK(server.receive(3, opLine(2, {OpType::Set, 2, "name", "A", 0})).empty());
+    CHECK(server.seq() == before);
+    CHECK(!server.receive(3, opLine(3, {OpType::Set, 2, "name", "A3", 0})).empty() && server.seq() == before + 1); // a new one is numbered
+    // not known, or the log does not reach back
+    CHECK(first(server.receive(4, helloLine("h", "C", "secret", "cc", 0)), 4, ServerEvent::Kind::Reject, ev));
+    Server small(kScene, "h", 1000);
+    ServerEvent w;
+    CHECK(first(small.receive(1, helloLine("h", "A", "", "ca")), 1, ServerEvent::Kind::Welcome, w));
+    for (size_t i = 0; i < kLogOps + 10; ++i) small.receive(1, opLine(static_cast<uint32_t>(i + 1), {OpType::Set, 2, "position", std::to_string(i) + " 0 0", 0}));
+    small.disconnect(1);
+    CHECK(first(small.receive(2, helloLine("h", "A", "", "ca", 0)), 2, ServerEvent::Kind::Reject, ev)); // too old
+    CHECK(first(small.receive(3, helloLine("h", "A", "", "ca", static_cast<int64_t>(small.seq() - 5))), 3, ServerEvent::Kind::Resumed, ev));
+    // leaving with bye is final
+    CHECK(first(small.receive(3, byeLine()), 99, ServerEvent::Kind::Peers, ev) == false);
+    small.receive(3, byeLine());
+    CHECK(first(small.receive(4, helloLine("h", "A", "", "ca", static_cast<int64_t>(small.seq()))), 4, ServerEvent::Kind::Reject, ev));
+}
+
 // The server and two editors over real sockets on this computer: a scene bigger than a socket buffer comes through, an op goes round in well under a second
 void testCoeditNet() {
     using namespace coedit;
@@ -547,6 +606,7 @@ int main() {
     testModules();
     testCoedit();
     testCoeditSession();
+    testCoeditResume();
     testCoeditNet();
 
     fs::remove_all(root, ec);
