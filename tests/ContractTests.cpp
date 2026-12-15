@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <random>
+#include <thread>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -449,6 +450,60 @@ void testCoeditSession() {
     CHECK(a.peers == 2 && server.participants() == 2);
 }
 
+// List elements (tile cells, path points), who is where, and a server that learns the editor version from the first editor
+void testCoeditElems() {
+    using namespace coedit;
+    Doc d;
+    std::string error;
+    CHECK(d.parse(kScene, error));
+    CHECK(d.apply({OpType::Set, 2, "field cells", "1 . 3 4", 0}));
+    const auto elem = [](const char* how, uint32_t index, const char* value) { return Op{OpType::Elem, 2, "field cells", value, index, how}; };
+    CHECK(d.apply(elem("s ", 1, "7")) && d.value(2, "field cells") == "1 7 3 4");
+    CHECK(d.apply(elem("i ", 4, "9")) && d.value(2, "field cells") == "1 7 3 4 9");
+    CHECK(d.apply(elem("d ", 0, "")) && d.value(2, "field cells") == "7 3 4 9");
+    CHECK(!d.apply(elem("s ", 4, "1")) && !d.apply(elem("d ", 4, "")) && !d.apply(elem("i ", 6, "1")) && !d.apply(elem("x ", 0, "1")));
+    CHECK(!d.apply({OpType::Elem, 99, "field cells", "1", 0, "s "}) && !d.apply({OpType::Elem, 2, "field nothing", "1", 0, "s "}) && !d.apply({OpType::Elem, 2, "name", "1", 0, "s "}));
+    CHECK(d.apply({OpType::Set, 2, "field points", "0 0 0;1 1 1", 0}));
+    CHECK(d.apply({OpType::Elem, 2, "field points", "2 2 2", 1, "i;"}) && d.value(2, "field points") == "0 0 0;2 2 2;1 1 1");
+    // text form round trip
+    for (const Op& op : {elem("s ", 3, "-"), Op{OpType::Elem, 2, "field points", "a\tb", 1, "d;"}}) {
+        Op back;
+        CHECK(parseOp(opText(op), back, error) && back == op);
+    }
+    Op bad;
+    CHECK(!parseOp("elem\t2\tfield cells\tx \t0\t1", bad, error) && !parseOp("elem\t2\tfield cells\ts\t0\t1", bad, error));
+    // two editors, different cells: both stay (the order is the server's)
+    Server server(kScene, "", 1000);
+    ServerEvent w;
+    std::string err;
+    for (const Server::Out& o : server.receive(1, helloLine("any", "A", "", "ca"))) parseServerLine(o.line, w, err);
+    CHECK(server.valid());
+    server.receive(1, opLine(1, {OpType::Set, 2, "field cells", "1 2 3", 0}));
+    server.receive(1, opLine(2, elem("s ", 0, "9")));
+    server.receive(1, opLine(3, elem("s ", 2, "8")));
+    CHECK(server.doc().value(2, "field cells") == "9 2 8");
+    // the first editor's hash decides; a different one is refused
+    ServerEvent r;
+    bool refused = false;
+    for (const Server::Out& o : server.receive(2, helloLine("another", "B", "", "cb")))
+        if (parseServerLine(o.line, r, err) && r.kind == ServerEvent::Kind::Reject) refused = true;
+    CHECK(refused);
+    // presence goes to the others, a newcomer is told where everybody is, a leaver is announced
+    server.receive(1, presenceLine("3,5"));
+    std::vector<Server::Out> out = server.receive(3, helloLine("any", "C", "", "cc"));
+    bool told = false;
+    for (const Server::Out& o : out)
+        if (o.peer == 3 && parseServerLine(o.line, r, err) && r.kind == ServerEvent::Kind::Presence && r.name == "A" && r.text == "3,5") told = true;
+    CHECK(told);
+    out = server.receive(1, presenceLine("7"));
+    CHECK(out.size() == 1 && out[0].peer == 3 && parseServerLine(out[0].line, r, err) && r.kind == ServerEvent::Kind::Presence && r.text == "7" && r.peer == w.peer);
+    out = server.disconnect(1);
+    bool left = false;
+    for (const Server::Out& o : out)
+        if (parseServerLine(o.line, r, err) && r.kind == ServerEvent::Kind::Presence && r.name.empty() && r.peer == w.peer) left = true;
+    CHECK(left);
+}
+
 // Leaving and coming back: the editor gets the ops it missed, its own op that was already numbered is not numbered twice,
 // a wrong token or a log that no longer reaches back is refused
 void testCoeditResume() {
@@ -506,6 +561,39 @@ void testCoeditResume() {
     CHECK(first(small.receive(3, byeLine()), 99, ServerEvent::Kind::Peers, ev) == false);
     small.receive(3, byeLine());
     CHECK(first(small.receive(4, helloLine("h", "A", "", "ca", static_cast<int64_t>(small.seq()))), 4, ServerEvent::Kind::Reject, ev));
+}
+
+// Lines that arrive while a line is being sent are not lost
+void testCoeditNetBothWays() {
+    using namespace coedit;
+    net::Listener listener;
+    std::string error;
+    CHECK(listener.listen(0, error));
+    net::Connection a, b;
+    CHECK(a.connect("127.0.0.1", listener.port(), 1000, error));
+    std::vector<net::Connection> got;
+    for (int i = 0; i < 200 && got.empty(); ++i) {
+        got = listener.accept();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(got.size() == 1);
+    if (got.size() != 1) return;
+    b = std::move(got[0]);
+    size_t heardA = 0, heardB = 0;
+    for (int i = 0; i < 2000; ++i) {
+        a.send("from a " + std::to_string(i));
+        b.send("from b " + std::to_string(i));
+        if (i % 7 == 0) {
+            heardA += a.poll().size();
+            heardB += b.poll().size();
+        }
+    }
+    for (int i = 0; i < 500 && (heardA < 2000 || heardB < 2000); ++i) {
+        heardA += a.poll().size();
+        heardB += b.poll().size();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(heardA == 2000 && heardB == 2000);
 }
 
 // The server and two editors over real sockets on this computer: a scene bigger than a socket buffer comes through, an op goes round in well under a second
@@ -606,8 +694,10 @@ int main() {
     testModules();
     testCoedit();
     testCoeditSession();
+    testCoeditElems();
     testCoeditResume();
     testCoeditNet();
+    testCoeditNetBothWays();
 
     fs::remove_all(root, ec);
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);

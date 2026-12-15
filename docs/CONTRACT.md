@@ -229,6 +229,7 @@ A scene edit as one line of text, and the rules that apply it to the text of a s
 | `create` | `create  <id>  <before>  <block>` | a whole entity (`entity ... end`); it comes in front of entity `<before>`, 0 = last |
 | `delete` | `delete  <id>` | removes an entity (that has no children) |
 | `move` | `move  <id>  <before>` | the entity to the place in front of `<before>`, 0 = last (the order is the hierarchy order of the file) |
+| `elem` | `elem  <id>  <key>  <how>  <index>  <value>` | one element of a list in a `field` line (tile cells, path points), so two editors changing different elements keep both. `<how>` is two characters: `s` set, `i` insert before, `d` delete, then the character the list is divided by (`" "` for cells, `";"` for points). `<index>` counts from 0; set and delete need `index < size`, insert `index <= size`; otherwise the op is dropped. The inverse of a set is a set of the old element; of an insert a delete; of a delete an insert |
 
 Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Lines starting with `#` and empty lines are skipped.
 
@@ -255,18 +256,24 @@ Messages are one line each, parts separated by a tab, text parts written with `e
 | `op <cseq> <op>` | a change; `cseq` counts the editor's own ops from 1 |
 | `ids` | ask for another block of ids for new objects |
 | `ping` | answered with `peers`: shows the line is alive |
+| `presence <text>` | where this editor is (the editor decides the text; MkRender sends its selected ids "3,7") |
 | `bye` | leave |
 
 | Server to editor | Meaning |
 |---|---|
 | `welcome <peer> <seq> <idStart> <idCount> <peers> <scene text>` | joined; the scene has every op up to `seq` |
 | `resumed <peer> <seq> <peers>` | the answer to a `hello` with `lastSeq`: the op lines after `lastSeq` follow. The editor sends its unconfirmed ops again; the server ignores those it has (`cseq` counts per editor), their answers are in the replay |
+| `presence <peer> <name> <text>` | another editor's `presence`, to everybody else and to a newcomer for those already there; not numbered, not in the log. An empty name: that editor left |
 | `reject <reason>` | protocol, hash or token differs, or the log no longer reaches back to `lastSeq` (the last 20000 ops are kept) |
 | `op <seq> <peer> <cseq> <ok> <op>` | the next op in the server's order; `ok` 0: the rules dropped it (every editor drops it the same way) |
 | `ids <start> <count>` | a block of ids only this editor may use |
 | `peers <n>` | how many editors are in |
 
 `Server` is transport-agnostic (`receive(peer, line)` returns lines for peers); `net::Listener` / `net::Connection` carry the lines over TCP on 127.0.0.1, non-blocking, polled once per frame. `peer` in `welcome` and `op` is the editor's number in the session; it stays the same over a reconnect. `net::Listener::listen(port, error, lan)` listens on 127.0.0.1 only, or on every network card when `lan` is set (then use a room token). An op the rules drop (`delete` of an entity that still has children, `create` with a taken id...) is still numbered, with `ok` 0.
+
+### Server without an editor
+
+`mkcoedit_server <scene file> [--port N] [--lan] [--token T] [--save <file>] [--save-every <seconds>]` (built with the library's tests) runs the same `Server` without an editor window. The first editor's version and object kinds are the ones every other editor must have. The scene is saved to `--save` every few seconds when it changed, and at Ctrl+C. Editors come and go; the session goes on until the server is stopped.
 
 ## Module list
 
