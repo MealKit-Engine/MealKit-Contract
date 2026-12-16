@@ -214,7 +214,7 @@ type float
 default 1
 ```
 
-`system <name>` starts a system. `component` marks one a kind can use. `event <name>`, `action <name>`, `input <name>` and `output <name>` repeat
+`system <name>` starts a system. `component` marks one with a component. `match` (one component for the whole match) and `view` (settings only, no component) mark the two systems only the reserved kind `Match` takes; any other system goes to object kinds, and `kind <name>` (repeating) limits it to those kinds (none = any). `event <name>`, `action <name>`, `input <name>` and `output <name>` repeat
 (an input can be fed from an output of the same kind: the setting `<input> @<system>.<output>`). `field <path>` lines and
 their keys describe the system's settings, as under [Object kinds](#object-kinds).
 
