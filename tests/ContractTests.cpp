@@ -452,6 +452,84 @@ void testCoeditSession() {
 }
 
 // List elements (tile cells, path points), who is where, and a server that learns the editor version from the first editor
+// Table and tuning files: TableDoc rules, text round trip, the server keeps them and hands them to a newcomer
+void testCoeditTables() {
+    using namespace coedit;
+    const std::string table = "# MealKit table (BodyKind). x\n@format table 1\n\nrow normal\nspeedScale 1\nmovement Capsule\n\nrow light\nspeedScale 1.15\n";
+    const std::string tuning = "# MealKit tuning (Tuning).\n@format tuning 1\nmoveSpeed 4.5\nname Big Boss\n";
+    TableDoc t, g;
+    std::string error;
+    CHECK(t.parse(table, error) && g.parse(tuning, error));
+    CHECK(t.text() == table);
+    CHECK(g.text() == tuning);
+    CHECK((t.rowIds() == std::vector<std::string>{"normal", "light"}));
+    CHECK(g.value("", "name") == "Big Boss" && t.value("light", "speedScale") == "1.15");
+
+    const auto op = [](const std::string& file, char how, const std::vector<std::string>& parts) {
+        Op o;
+        o.type = OpType::Table;
+        o.key = file;
+        o.how = std::string(1, how);
+        o.value = how == 'r' || how == 'o' ? parts[0] : tableParts(parts);
+        return o;
+    };
+    Op back;
+    CHECK(parseOp(opText(op("tables/b.table", 's', {"normal", "speedScale", "2 3\tx"})), back, error) && back == op("tables/b.table", 's', {"normal", "speedScale", "2 3\tx"}));
+    CHECK(!parseOp("table\tf\tz\tv", back, error));
+    CHECK(t.apply(op("f", 's', {"normal", "speedScale", "2"})) && t.value("normal", "speedScale") == "2");
+    CHECK(t.apply(op("f", 's', {"normal", "massScale", "0.5"})) && t.hasLine("normal", "massScale"));
+    CHECK(!t.apply(op("f", 's', {"nobody", "a", "1"})) && !t.apply(op("f", 's', {"normal", "a b", "1"})) && !t.apply(op("f", 's', {"normal", "a", "1\n2"})));
+    CHECK(t.apply(op("f", 'u', {"normal", "massScale"})) && !t.hasLine("normal", "massScale") && !t.apply(op("f", 'u', {"normal", "massScale"})));
+    CHECK(t.apply(op("f", 'i', {"heavy", "light", "speedScale 0.8\nmovement Rigid"})));
+    CHECK((t.rowIds() == std::vector<std::string>{"normal", "heavy", "light"}));
+    CHECK(!t.apply(op("f", 'i', {"heavy", "", ""})) && !t.apply(op("f", 'i', {"bad id", "", ""})));
+    CHECK(t.apply(op("f", 'm', {"normal", ""})) && (t.rowIds() == std::vector<std::string>{"heavy", "light", "normal"}));
+    CHECK(!t.apply(op("f", 'm', {"normal", "nobody"})) && !t.apply(op("f", 'm', {"nobody", ""})));
+    CHECK(t.apply(op("f", 'd', {"light"})) && !t.hasRow("light") && !t.apply(op("f", 'd', {"light"})));
+    CHECK(g.apply(op("g", 's', {"", "moveSpeed", "6"})) && g.value("", "moveSpeed") == "6");
+    CHECK(g.apply(op("g", 's', {"", "jump", "2"})) && g.text().find("jump 2") != std::string::npos);
+    CHECK(g.apply(op("g", 'r', {tuning})) && g.text() == tuning);
+
+    // the server: the first open makes the file, a second open is dropped, a newcomer gets the file as it is now
+    Server server("# MealKit scene\n@format scene 5\n", "h");
+    server.receive(1, helloLine("h", "a", {}, "a"));
+    server.receive(2, helloLine("h", "b", {}, "b"));
+    const auto reply = [&](uint32_t peer, uint32_t cseq, const Op& o) { // the op line the server answers its sender with
+        for (const auto& out : server.receive(peer, opLine(cseq, o)))
+            if (out.peer == peer) return out.line;
+        return std::string();
+    };
+    const auto okOf = [](const std::string& line) {
+        ServerEvent e;
+        std::string err;
+        return parseServerLine(line, e, err) && e.kind == ServerEvent::Kind::Op && e.ok;
+    };
+    CHECK(okOf(reply(1, 1, op("tables/b.table", 'o', {table}))));
+    CHECK(!okOf(reply(2, 1, op("tables/b.table", 'o', {tuning})))); // already there: dropped
+    CHECK(okOf(reply(2, 2, op("tables/b.table", 's', {"light", "speedScale", "9"}))));
+    CHECK(okOf(reply(1, 2, op("tables/b.table", 'i', {"heavy", "", "speedScale 0.8"}))));
+    CHECK(!okOf(reply(1, 3, op("tables/b.table", 's', {"nobody", "a", "1"}))));
+    CHECK(!okOf(reply(1, 4, op("tables/nothing.table", 's', {"", "a", "1"})))); // never opened
+    CHECK(okOf(reply(2, 3, op("game.tuning", 'o', {tuning}))));
+    CHECK(server.tables().size() == 2);
+    TableDoc mirror;
+    mirror.parse(table, error);
+    mirror.apply(op("f", 's', {"light", "speedScale", "9"}));
+    mirror.apply(op("f", 'i', {"heavy", "", "speedScale 0.8"}));
+    CHECK(server.tables().at("tables/b.table").text() == mirror.text());
+    const auto out = server.receive(3, helloLine("h", "c", {}, "c"));
+    size_t files = 0;
+    for (const auto& o : out) {
+        ServerEvent e;
+        if (o.peer == 3 && parseServerLine(o.line, e, error) && e.kind == ServerEvent::Kind::Table) {
+            ++files;
+            if (e.name == "tables/b.table") CHECK(e.text == mirror.text());
+            else CHECK(e.name == "game.tuning" && e.text == g.text());
+        }
+    }
+    CHECK(files == 2);
+}
+
 // Asset ops (brush data): text round trip, kept by the server, handed to a newcomer after the welcome
 void testCoeditAssets() {
     using namespace coedit;
@@ -737,6 +815,7 @@ int main() {
     testCoeditSession();
     testCoeditElems();
     testCoeditAssets();
+    testCoeditTables();
     testCoeditResume();
     testCoeditNet();
     testCoeditNetBothWays();
