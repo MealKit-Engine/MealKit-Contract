@@ -13,6 +13,7 @@ Changing the contract means changing this page, the code and the tests in one co
 | [Tool manifest](#tool-manifest) | `@format tool <N>` | `mkcontract/Tool.h` |
 | [Live connection](#live-connection) | `live::kProtocol` | `mkcontract/Live.h`, `Client.h`, `Json.h` |
 | [Module list](#module-list) | none yet (new columns are appended) | `mkcontract/Modules.h` |
+| [Co-edit ops](#co-edit-ops), [Co-edit session](#co-edit-session) | session `kProtocol` (currently 2, separate from `live::kProtocol`) | `mkcontract/Coedit.h`, `CoeditSession.h`, `CoeditNet.h`, `tools/CoeditServer.cpp` |
 | [Object kinds](#object-kinds) | `@format object-kinds <N>` | none (the engine writes it, MkRender reads it) |
 | [Composition systems](#composition-systems) | `@format systems <N>` | none (the engine writes it, MkRender reads it) |
 
@@ -112,7 +113,7 @@ Several instances of one project (an editor plus game windows) each have their o
 |---|---|
 | `GET api/hello` | `{"protocol","kind","project","engine","pid","services":[…],"topics":[…]}` |
 | `GET api/events?topics=a,b` | Server-Sent Events: `event: <topic>` + `data: <JSON>` blocks for the listed topics, kept open |
-| `* <service>/…` | a feature the host added (`audio/` in games and the editor, `penpot/` in the editor) |
+| `* <service>/…` | a feature the host added (`audio/` and `ui/` in games and the editor, `penpot/` in the editor, `scene/` and `agent/` below) |
 
 - Request bodies are forms (`application/x-www-form-urlencoded`) unless a service says otherwise; responses are JSON (`{"error":"…"}` with a 4xx/5xx status).
 - Requests with an `Origin` header (browsers) are refused unless the service allows that origin, so web pages can't call the local server.
@@ -126,16 +127,16 @@ The editor adds `scene/` so the MkRender scene editor can use the editor's play 
 
 | Path | Body | What |
 |---|---|---|
-| `GET scene/state` | | `{"mode":"edit"\|"play","scene":"scenes/x.scene","dirty":bool,"game":bool,"players":n}` (`scene` relative to `assets/`, `dirty` = the editor's own unsaved edits, `game` = game code loaded) |
+| `GET scene/state` | | `{"mode":"edit"\|"play","scene":"scenes/x.scene","dirty":bool,"game":bool,"players":n}` (`scene` relative to `assets/`, `dirty` is always `false` now: the editor no longer edits scenes, the field stays for the protocol; `game` = game code loaded) |
 | `POST scene/play` | `file`, optional `from=1`, `x`, `y`, `z`, `yaw` (radians, the editor camera's), `spawn` (object id) | opens or reloads `file` (relative to `assets/`) and plays it; `from=1` plays from that camera (solo only): a `spawn` that is a spawn point is used as is, otherwise spawn points move to the floor under the camera |
 | `POST scene/stop` | | stops play, or ends a look-through/cutscene preview |
 | `POST scene/look` | `file`, `camera` (virtual camera id) or `cutscene` (name) | in edit mode: the editor's view looks through that virtual camera, or previews the cutscene |
 
-Errors are `{"ok":false,"error":"…"}` with 409 (playing, game code not loaded, the editor has unsaved edits of its open scene) or 404 (no such file, camera or cutscene).
+Errors are `{"ok":false,"error":"…"}` with 409 (`play` and `look` while the editor is playing, game code not loaded, the scene file is missing or cannot be opened) or 404 (no such virtual camera or cutscene).
 
 ### Agent service
 
-The editor adds `agent/` for the MCP bridge (`tools/MealKit-MCP`); a game exe in a dev build serves the same paths (`build/live/game-<pid>.json`) except `play` and `stop` (409), and adds `GET agent/commands` (`{"commands":[{name,help}]}`) and `POST agent/command` (`line`, one dev command line, JSON result). It reads, runs the game and sets tuning in memory (never saved by the agent); it never changes scene objects or files. Responses are JSON; a request that can't be answered now is 409 with `{"ok":false,"error":"…"}`.
+The editor adds `agent/` for the MCP bridge (`tools/MealKit-MCP`); a game exe in a dev build serves the same paths (`build/live/game-<pid>.json`) except `play` and `stop` (409), and adds `GET agent/commands` (`{"commands":[{name,help}]}`) and `POST agent/command` (`line`, one dev command line, JSON result). The game exe answers `agent/state` with `{"mode":"play","game":true,"started","players","objects","timeline"?}` (`timeline` only `paused` and `live`; no `scene` or `tuningDirty`), reads only `path` on `agent/world` and `agent/tuning` (no `file`: `view.tuning` is not reachable) and ignores `file` on `agent/tuning/set` and `revert` and `level` on `agent/log`. It reads, runs the game and sets tuning in memory (never saved by the agent); it never changes scene objects or files. Responses are JSON; a request that can't be answered now is 409 with `{"ok":false,"error":"…"}`.
 
 | Path | Query / body | What |
 |---|---|---|
@@ -221,7 +222,7 @@ their keys describe the system's settings, as under [Object kinds](#object-kinds
 
 ## Co-edit ops
 
-A scene edit as one line of text, and the rules that apply it to the text of a scene (`mkcontract/Coedit.h`, namespace `mkcontract::coedit`; scene "format 5"). The ops say what the result is ("this line is now that value"), not what the user did, so the same ops in the same order give the same scene text in every tool. The editor records them as it edits (its undo is built from them); a session (later) sends them through an ordering server.
+A scene edit as one line of text, and the rules that apply it to the text of a scene (`mkcontract/Coedit.h`, namespace `mkcontract::coedit`; scene "format 5"). The ops say what the result is ("this line is now that value"), not what the user did, so the same ops in the same order give the same scene text in every tool. The editor records them as it edits (its undo is built from them); a session sends them through an ordering server (see "Co-edit session").
 
 | op | line (tab separated) | meaning |
 |---|---|---|
@@ -299,6 +300,6 @@ an older engine leaves them out and readers take them as blank.
 
 `icon` keywords, in `kModuleIconKeywords`: `gameplay game timer combat health ai map save ui audio render rhi camera physics net online input data asset scene debug tool editor settings loc feedback live session sim`.
 `moduleIconKeyword(icon, tags, name)` picks the one to show: `icon` if it is a keyword, else the first tag that is one (not `engine`), else the name or the part before its `-`, else blank.
-Each program maps keywords to its own pictures (the editor and MealKit Manager use Segoe Fluent Icons glyphs, the registry site emoji) and draws a default for blank. New keywords are added at the end.
+Each program maps keywords to its own pictures (the editor and MealKit Manager use Fluent UI System Icons glyphs, the registry site emoji) and draws a default for blank. New keywords are added at the end.
 
 Readers skip unknown lines and ignore extra fields, so new line kinds and columns can be added at the end.
