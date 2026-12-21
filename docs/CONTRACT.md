@@ -61,6 +61,20 @@ The environment variable `MEALKIT_USER_DIR` replaces the whole folder (tests).
 Folders in lists are absolute, with the OS's separators and no trailing separator. Two entries are the same folder if they are equal after
 resolving `.`/`..` and symbolic links, ignoring case on Windows. Writers remove the old entry of the same folder before adding one.
 
+## Project file
+
+A game project is a folder with `mealkit.project` (`@format project 1`, `key value` lines). The engine owns the file; hosts and tools read
+these keys through `mkcontract/Project.h` so every start screen and project list shows the same thing:
+
+| Key | What |
+|---|---|
+| `name` | the game's name (without it the folder isn't a project) |
+| `engine` | engine folder, absolute or relative **to the project folder**. Blank: the nearest engine at or above the folder |
+| `engineVersion`, `created` | the engine that made or upgraded it, and the day it was made |
+| `icon` | PNG relative to the project folder. Blank: `icon.png`; no file: the MealKit logo |
+
+A tool that opens a project adds it to `recent_projects.txt`, like the editor and MealKit Manager do.
+
 ## Tool manifest
 
 A MealKit tool is a folder with `mealkit-tool.txt`:

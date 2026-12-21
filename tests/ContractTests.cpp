@@ -8,6 +8,7 @@
 #include "mkcontract/Json.h"
 #include "mkcontract/Live.h"
 #include "mkcontract/Modules.h"
+#include "mkcontract/Project.h"
 #include "mkcontract/Text.h"
 #include "mkcontract/Tool.h"
 #include "mkcontract/User.h"
@@ -798,6 +799,48 @@ void testCoeditNet() {
 
 } // namespace
 
+// Project files, the known projects of the user folder and the engine a project opens with
+void testProjects(const fs::path& root) {
+    setUserDirectory(root / "project_user");
+    const fs::path engine = root / "engine", game = root / "games" / "One", sample = engine / "samples" / "arena", noName = root / "games" / "NoName";
+    CHECK(writeFile(str(engine / "VERSION"), "0.9.1\n") && writeFile(str(engine / "tools" / "new_project.ps1"), "\n"));
+    CHECK(writeFile(str(game / "mealkit.project"), "# note\n@format project 1\nname One\nengine ../../engine\nengineVersion 0.9.1\ncreated 2026-12-22\n"));
+    CHECK(writeFile(str(sample / "mealkit.project"), "@format project 1\nname arena\nicon art\\\\logo.png\n"));
+    CHECK(writeFile(str(noName / "mealkit.project"), "@format project 1\n"));
+
+    ProjectInfo p;
+    CHECK(readProject(str(game), p) && p.valid && p.name == "One" && p.engineVersion == "0.9.1" && p.created == "2026-12-22");
+    CHECK(sameDirectory(p.engine, str(engine))); // from the project folder, not the working folder
+    CHECK(sameDirectory(projectEngine(p), str(engine)));
+    CHECK(projectIconFile(p).empty());
+    CHECK(writeFile(str(game / "icon.png"), "png") && !projectIconFile(p).empty());
+    CHECK(projectModified(p.directory) > 0 && projectModified(str(root / "nowhere")) == 0);
+
+    CHECK(readProject(str(sample), p) && p.engine.empty() && sameDirectory(projectEngine(p), str(engine)));
+    CHECK(projectIconFile(p).empty());
+    CHECK(writeFile(str(sample / "art" / "logo.png"), "png") && !projectIconFile(p).empty());
+    CHECK(!readProject(str(noName), p) && !p.valid && !p.directory.empty());
+    CHECK(!readProject(str(root / "nowhere"), p));
+    p.engine = str(root / "nowhere");
+    CHECK(projectEngine(p).empty());
+
+    CHECK(engineEditor(str(engine)).empty() && engineEditor("").empty());
+#if defined(_WIN32)
+    const fs::path editor = engine / "build" / "Editor" / "bin" / "MealKitEditor.exe";
+#else
+    const fs::path editor = engine / "build" / "Editor" / "bin" / "MealKitEditor";
+#endif
+    CHECK(writeFile(str(editor), "x") && engineEditor(str(engine)) == str(editor));
+
+    addRecentProject(str(noName));
+    addRecentProject(str(sample));
+    addRecentProject(str(game));
+    setFavoriteProject(str(sample), true);
+    const std::vector<ProjectInfo> known = knownProjects(8);
+    CHECK(known.size() == 2 && known[0].name == "arena" && known[1].name == "One"); // favorite first, each once, unreadable left out
+    CHECK(knownProjects(1).size() == 1);
+}
+
 int main() {
     const fs::path root = fs::current_path() / "contract_test_files";
     std::error_code ec;
@@ -808,6 +851,7 @@ int main() {
     testFiles(root);
     testUser(root);
     testTools(root);
+    testProjects(root);
     testJson();
     testLive(root);
     testModules();
