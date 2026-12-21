@@ -12,6 +12,7 @@ They share files and a local HTTP connection only, so each one ships on its own 
 | `mkcontract/Text.h` | `@format <kind> <N>` lines, `key value` lines, line splitting |
 | `mkcontract/Files.h` | UTF-8 paths, list files, `readKey`, folder comparison |
 | `mkcontract/User.h` | the per-user `MealKit` folder: recent/favorite projects, added engines, editor settings |
+| `mkcontract/Project.h` | `mealkit.project`: name, icon, engine; the user's known projects; the built editor of an engine |
 | `mkcontract/Tool.h` | `mealkit-tool.txt` manifests and finding tools |
 | `mkcontract/Live.h`, `Json.h` | live connection info files (`build/live/<kind>-<pid>.json`), `live::kProtocol`, small JSON |
 | `mkcontract/Client.h` | live connection client (separate target `mkcontract_client`, sockets) |
