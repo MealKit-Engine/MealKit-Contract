@@ -133,7 +133,7 @@ Several instances of one project (an editor plus game windows) each have their o
 - Requests with an `Origin` header (browsers) are refused unless the service allows that origin, so web pages can't call the local server.
 - The host handles requests on its main thread between frames: keep them short.
 
-`live::kProtocol` (currently **1**) is bumped when a path or response shape changes. Tools say which version they speak in their manifest.
+`live::kProtocol` (currently **1**) is bumped when a path or response shape changes in a way that breaks a tool that knows the old one. An added path, query or field doesn't bump it: tools ignore fields they don't know, and take a missing one (or a 404 on the path) as an older engine. Tools say which version they speak in their manifest.
 
 ### Scene service
 
@@ -147,6 +147,38 @@ The editor adds `scene/` so the MkRender scene editor can use the editor's play 
 | `POST scene/look` | `file`, `camera` (virtual camera id) or `cutscene` (name) | in edit mode: the editor's view looks through that virtual camera, or previews the cutscene |
 
 Errors are `{"ok":false,"error":"…"}` with 409 (`play` and `look` while the editor is playing, game code not loaded, the scene file is missing or cannot be opened) or 404 (no such virtual camera or cutscene).
+
+### Audio service
+
+Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound is doing, and hearing an event in the game. It never touches the simulation. Without audio every path answers 503 `{"ok":false,"error":"no audio"}`.
+
+| Path | Query / body | What |
+|---|---|---|
+| `GET audio/state` | `since` (a drop number) | the state below |
+| `POST audio/play` | `event`, `p.<name>=<number>` for each parameter | plays the event at the listener; 404 `{"ok":false,"error":"…"}` when the loaded events file has no such event |
+| `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. Only the event's own parameter counts. Same 404 |
+| `POST audio/reload` | | reads the events file again (a tool calls it after saving) |
+
+```json
+{"file":"…/sounds.events","events":12,
+ "stats":{"realVoices":3,"virtualVoices":1,"updateMs":0.05,"clipBytes":1234567},
+ "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0}],
+ "buses":[{"name":"master","volume":1,"mix":1,"peak":0.4,"duck":1,"snapshot":1}],
+ "music":{"track":"calm","next":"","bar":4,"beat":1.5},
+ "snapshots":[{"name":"pause","on":false,"weight":0}],
+ "spatial":{"rays":8,"occluded":1,"zone":""},
+ "dropSeq":57,
+ "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
+ "lines":[{"event":"hello","playing":true,"priority":50,"waited":0}],
+ "banks":[{"name":"match","loaded":true,"events":7,"bytes":123456}]}
+```
+
+- `clipBytes`, `dropSeq`, `drops`, `lines`, `banks` and the path `audio/say` came with mkaudio 0.7.1; an older engine leaves them out (404 for the path). It also ignores `since`.
+- `drops`: sounds that were asked for and not heard, or cut short, oldest first. `reason` is short English text (`cooldown`, `voice limit`, `missing clip`, ...; new ones may come), `age` the seconds since then. The game keeps the last 256.
+- `seq` counts 1, 2, 3... and `dropSeq` is the newest number (0: none yet). `since=<n>` gives only the drops with `seq > n`; without it, all that are kept.
+- To follow them, a tool remembers `dropSeq` and sends it as the next `since`. A first `seq` greater than `since + 1` means the ones between were forgotten. A `dropSeq` smaller than the remembered one means the audio started over: forget the number and ask again without `since`.
+- `lines`: the line playing now first, then the waiting ones in the order they will play; `waited` in seconds.
+- `banks`: `name` is empty for the events without a bank, which are always loaded. `bytes` are the decoded clips the bank's events use; a clip two banks share counts in both, so `clipBytes` can be less than the sum.
 
 ### Agent service
 
