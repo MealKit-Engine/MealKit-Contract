@@ -155,8 +155,8 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 | Path | Query / body | What |
 |---|---|---|
 | `GET audio/state` | `since` (a drop number) | the state below |
-| `POST audio/play` | `event`, `p.<name>=<number>` for each parameter | plays the event at the listener; 404 `{"ok":false,"error":"…"}` when the loaded events file has no such event |
-| `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. Only the event's own parameter counts. Same 404 |
+| `POST audio/play` | `event`, `p.<name>=<number>` or `p.<name>=<state>` for each parameter | plays the event at the listener; 404 `{"ok":false,"error":"…"}` when the loaded events file has no such event, or its parameter has states and the value is neither one of them nor a number |
+| `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. At most 16 parameters. Same 404 |
 | `POST audio/reload` | | reads the events file again (a tool calls it after saving) |
 
 ```json
@@ -174,6 +174,7 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 ```
 
 - `clipBytes`, `dropSeq`, `drops`, `lines`, `banks` and the path `audio/say` came with mkaudio 0.7.1; an older engine leaves them out (404 for the path). It also ignores `since`.
+- A state is a name the events file gives to a value of a parameter (`surface.state wood 1`, so `p.surface=wood`). States, and more than the event's own parameter in `audio/say`, came with mkaudio 0.9.0; an older engine reads a name as 0. A tool that knows the file can always send the number.
 - `drops`: sounds that were asked for and not heard, or cut short, oldest first. `reason` is short English text (`cooldown`, `voice limit`, `missing clip`, ...; new ones may come), `age` the seconds since then. The game keeps the last 256.
 - `seq` counts 1, 2, 3... and `dropSeq` is the newest number (0: none yet). `since=<n>` gives only the drops with `seq > n`; without it, all that are kept.
 - To follow them, a tool remembers `dropSeq` and sends it as the next `since`. A first `seq` greater than `since + 1` means the ones between were forgotten. A `dropSeq` smaller than the remembered one means the audio started over: forget the number and ask again without `since`.
