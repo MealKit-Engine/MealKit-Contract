@@ -172,7 +172,7 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 ```json
 {"file":"…/sounds.events","events":12,
  "stats":{"realVoices":3,"virtualVoices":1,"updateMs":0.05,"clipBytes":1234567},
- "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0,"room":"cellar","path":"portal","listener":0,"blocked":0.4,"params":{"speed":6.5}}],
+ "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0,"room":"cellar","path":"portal","listener":0,"blocked":0.4,"clip":"sounds/hit_1.wav","params":{"speed":6.5}}],
  "buses":[{"name":"master","volume":1,"mix":1,"peak":0.4,"duck":1,"snapshot":1,
            "sends":[{"bus":"hall","amount":0.25}],"effects":[{"id":"grit","kind":"distortion","on":true,"gain":1}]}],
  "music":{"track":"calm","next":"","bar":4,"beat":1.5,"section":"a","nextSection":"b","nextIn":2.1,"playlist":"","bpm":120,"beats":4},
@@ -216,6 +216,7 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - `blocked` of a voice: how much of it walls hide, 0 to 1. `listener` is the one that hears it, 0 unless the game has several. `room` (empty: outside every room) and `path` (`direct`, or `portal` when it is heard through a door or window) are there only while the scene has rooms.
 - `spatial.rooms` are the names of the rooms, `spatial.portals` the openings between them: `open` 0 to 1, `a` and `b` the rooms on the two sides (empty: outside). A portal with `a` equal to `b` does nothing. `x`, `y`, `z` is its middle, `hw` and `hh` half its width and height.
 - `spatial.roomBoxes`: the boxes the rooms are made of (a room may have several), with the middle and half sizes. `spatial.listeners`: who hears, by the number `listener` of a voice. For a map from above: y is up, and `yaw` (radians) turns around it, so that a box's own x axis, and the width of a portal, points to (cos yaw, 0, -sin yaw), and a listener looks to (sin yaw, 0, cos yaw). A box that is tilted as well is only told by its yaw. `spatial.spatializer` is what gives directions on headphones now, empty for plain panning; `spatial.channels` the mixed channels (2, 6 or 8).
+- `clip` of a voice is what it plays now, as the events file names it, or `synth:<id>` for a sound that is made without a file. It came with mkaudio 0.18.0, and is left out while nothing is known.
 - `blocked`, `listener`, `room`, `path`, and `rooms`, `portals`, `roomBoxes`, `listeners`, `spatializer` and `channels` of `spatial` came with mkaudio 0.15.0; an older engine leaves them out.
 - `music`: `section` is the one that plays, empty for a track without sections. `nextSection` is there once the jump is decided, `nextIn` seconds before it; otherwise empty and 0. `playlist` is the playlist the track belongs to. `bpm` and `beats` (per bar) are those at this point of the track.
 - `audio/music`, the kind `musicSection` and the fields of `music` from `section` on came with mkaudio 0.14.0; an older engine leaves them out (404 for the path, with `{"error":"not found"}` and no `ok`).
