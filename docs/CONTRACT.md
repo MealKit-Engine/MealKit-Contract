@@ -162,7 +162,7 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 ```json
 {"file":"…/sounds.events","events":12,
  "stats":{"realVoices":3,"virtualVoices":1,"updateMs":0.05,"clipBytes":1234567},
- "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0}],
+ "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0,"params":{"speed":6.5}}],
  "buses":[{"name":"master","volume":1,"mix":1,"peak":0.4,"duck":1,"snapshot":1}],
  "music":{"track":"calm","next":"","bar":4,"beat":1.5},
  "snapshots":[{"name":"pause","on":false,"weight":0}],
@@ -175,6 +175,7 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 
 - `clipBytes`, `dropSeq`, `drops`, `lines`, `banks` and the path `audio/say` came with mkaudio 0.7.1; an older engine leaves them out (404 for the path). It also ignores `since`.
 - A state is a name the events file gives to a value of a parameter (`surface.state wood 1`, so `p.surface=wood`). States, and more than the event's own parameter in `audio/say`, came with mkaudio 0.9.0; an older engine reads a name as 0. A tool that knows the file can always send the number.
+- `params` of a voice: the values of its parameters now, after their range and speed (a state is its number). It came with mkaudio 0.10.0 and is left out when the event has none.
 - `drops`: sounds that were asked for and not heard, or cut short, oldest first. `reason` is short English text (`cooldown`, `voice limit`, `missing clip`, ...; new ones may come), `age` the seconds since then. The game keeps the last 256.
 - `seq` counts 1, 2, 3... and `dropSeq` is the newest number (0: none yet). `since=<n>` gives only the drops with `seq > n`; without it, all that are kept.
 - To follow them, a tool remembers `dropSeq` and sends it as the next `since`. A first `seq` greater than `since + 1` means the ones between were forgotten. A `dropSeq` smaller than the remembered one means the audio started over: forget the number and ask again without `since`.
