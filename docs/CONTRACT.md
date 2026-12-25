@@ -156,7 +156,8 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 |---|---|---|
 | `GET audio/state` | `since` (a drop number), `notices` (a notice number) | the state below |
 | `POST audio/play` | `event`, `p.<name>=<number>` or `p.<name>=<state>` for each parameter | plays the event at the listener; 404 `{"ok":false,"error":"…"}` when the loaded events file has no such event, or its parameter has states and the value is neither one of them nor a number |
-| `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. At most 16 parameters. Same 404 |
+| `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. At most 16 parameters. Same 404. `event` may also be the name of a dialogue: its lines have conditions, and the parameters (`p.speaker=<name>` too) pick one. There any word is accepted |
+| `POST audio/language` | `language` | voices from `assets/voices/<language>/` until the player's settings change it. 404: no such folder; 400: no `language` |
 | `POST audio/reload` | optional `clips` (names as in the events file, one per line) | reads the events file again (a tool calls it after saving) and ends a preview. With `clips` only these clip files are read again, and a preview stays: `{"ok":true,"clips":1}`, how many were read |
 | `POST audio/preview` | `session`, optional `text`, `muteEvents`, `soloEvents`, `muteBuses`, `soloBuses`, `end=1` | an events file that isn't saved is heard instead of the one on disk (below) |
 | `POST audio/snapshot` | `name`, and `on` (`0` or `1`), `intensity` (0 to 1) or both | turns a snapshot of the loaded events file on or off, or sets how much of it is heard. The game may set it again itself. 404: no such snapshot; 400: a bad value, or it is an output preset |
@@ -179,7 +180,8 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
  "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
  "noticeSeq":9,
  "notices":[{"seq":8,"kind":"musicBeat","name":"calm","bar":4,"beat":1,"late":0.004},{"seq":9,"kind":"ended","name":"hit","reason":"finished","late":0.01}],
- "lines":[{"event":"hello","playing":true,"priority":50,"waited":0}],
+ "lines":[{"event":"hello","playing":true,"priority":50,"waited":0,"dialogue":"greet","speaker":"guard","mouth":0.4}],
+ "language":"en","voiceLanguages":["en","ko"],"subtitles":[{"key":"line.hello","speaker":"guard","left":1.2}],
  "banks":[{"name":"match","loaded":true,"events":7,"bytes":123456}],
  "preview":{"session":"5f0c9a1e","seconds":3.2}}
 ```
@@ -191,6 +193,8 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - `seq` counts 1, 2, 3... and `dropSeq` is the newest number (0: none yet). `since=<n>` gives only the drops with `seq > n`; without it, all that are kept.
 - To follow them, a tool remembers `dropSeq` and sends it as the next `since`. A first `seq` greater than `since + 1` means the ones between were forgotten. A `dropSeq` smaller than the remembered one means the audio started over: forget the number and ask again without `since`.
 - `lines`: the line playing now first, then the waiting ones in the order they will play; `waited` in seconds.
+- `dialogue` and `speaker` of a line are left out when it has none; `mouth` (0 to 1, how far the mouth is open) comes with `speaker`.
+- `language` is the language of the voices, `voiceLanguages` the folders there are, `subtitles` what is on the screen now with the seconds `left`. These, the fields above, `audio/language` and dialogue names in `audio/say` came with mkaudio 0.16.0; an older engine leaves them out (404 for the path, with `{"error":"not found"}` and no `ok`).
 - `banks`: `name` is empty for the events without a bank, which are always loaded. `bytes` are the decoded clips the bank's events use; a clip two banks share counts in both, so `clipBytes` can be less than the sum.
 - `output` is the chosen output preset, empty for none; the presets are the `snapshots` with `"output":true`. `intensity` is the one set, `weight` how far the snapshot is on now.
 - `sends` and `effects` of a bus, in the order they play: `amount` and `on` as they are now, with the snapshots; `gain` is what a compressor or limiter turns the bus down to. The fixed effects of a bus (`compressor true`) are not in the list.
