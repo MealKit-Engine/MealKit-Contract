@@ -163,6 +163,11 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 | `POST audio/snapshot` | `name`, and `on` (`0` or `1`), `intensity` (0 to 1) or both | turns a snapshot of the loaded events file on or off, or sets how much of it is heard. The game may set it again itself. 404: no such snapshot; 400: a bad value, or it is an output preset |
 | `POST audio/output` | `name`, empty for none | the output preset (headphones, TV, night), one at a time, until another one is chosen. 404: no such preset; 400: no `name` |
 | `POST audio/music` | `track`, `section`, `next=1` or `stop=1`, and `at` (`immediate`, `beat` or `bar`) with the first three | plays a track or playlist (without `at`: where the track says), goes to a section of the track that plays (next bar), takes the next track of the playlist, or stops the music. One of the four; `track` and `section` go together only when that track, or the playlist it belongs to, plays. The game may choose something else itself. 404: no such track or section; 400: anything else, also `next` without a playlist |
+| `POST audio/record` | `on` (`0` or `1`), optional `maxSeconds` (10 to 7200) and `audio=1` | records what the mixer does 30 times a second, with `audio=1` also the sound of the last 120 s. `on=1` again starts anew; after `on=0` the recording stays until then. 400: a bad value |
+| `GET audio/record` | nothing | `{"on":true,"seconds":12.0,"bytes":240000,"dropped":0}`: what is kept, and how many chunks of a second went from the start because of the limits |
+| `GET audio/record/data` | `chunk` (a chunk number, 0 at first) | `{"ok":true,"first":0,"next":12,"head":"…","data":"…"}` in base64, below. 404 with `"ok":false`: nothing was recorded |
+| `POST audio/profile` | `on` (`0` or `1`) | measures the CPU time of the buses: `cpu` is in the state until 5 seconds after the last `GET audio/state` |
+| `POST audio/encode` | `clip` (name as in the events file), `codec` (`none`, `vorbis 1` to `10`, `opus 16` to `256`, `adpcm`) | `{"ok":true,"before":88244,"after":9120,"data":"…"}`: the file as the export packs it, in base64. 404 with `"ok":false`: no such clip; 400: not a plain PCM or float WAV, or this program has no such encoder; 413: too long |
 
 ```json
 {"file":"…/sounds.events","events":12,
@@ -184,6 +189,7 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
  "lines":[{"event":"hello","playing":true,"priority":50,"waited":0,"dialogue":"greet","speaker":"guard","mouth":0.4}],
  "language":"en","voiceLanguages":["en","ko"],"subtitles":[{"key":"line.hello","speaker":"guard","left":1.2}],
  "banks":[{"name":"match","loaded":true,"events":7,"bytes":123456}],
+ "cpu":{"load":0.12,"loadMax":0.31,"overruns":0,"voicesUs":410,"buses":[{"name":"sfx","filterUs":0,"eqUs":12,"compressorUs":9,"echoUs":0,"reverbUs":80,"limiterUs":0,"effectsUs":30,"maxUs":150}]},
  "preview":{"session":"5f0c9a1e","seconds":3.2}}
 ```
 
@@ -196,7 +202,10 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - `lines`: the line playing now first, then the waiting ones in the order they will play; `waited` in seconds.
 - `dialogue` and `speaker` of a line are left out when it has none; `mouth` (0 to 1, how far the mouth is open) comes with `speaker`.
 - `language` is the language chosen for the voices (a clip without a recording in it is heard in another one), `voiceLanguages` the folders there are, `subtitles` what is on the screen now with the seconds `left`. These, the fields above, `audio/language` and dialogue names in `audio/say` came with mkaudio 0.16.0; an older engine leaves them out (404 for the path, with `{"error":"not found"}` and no `ok`).
-- `banks`: `name` is empty for the events without a bank, which are always loaded. `bytes` are the decoded clips the bank's events use; a clip two banks share counts in both, so `clipBytes` can be less than the sum.
+- `banks`: `name` is empty for the events without a bank, which are always loaded. `bytes` are the decoded clips the bank's events use; a clip two banks share counts in both, so `clipBytes` can be less than the sum. A bank that loads in the background is not `loaded` yet and has `progress`, 0 to 1.
+- `cpu` is there only while `audio/profile` is on. `load` is the time the audio thread needs for a block, divided by the length of the block, as the average of the last second; `loadMax` is the largest, and `overruns` counts blocks over 1. Times are microseconds per block: `voicesUs` for all voices together, and per bus its fixed effects, the ones of its `effect` lines (`effectsUs`) and the longest block (`maxUs`).
+- A recording (`.mkas`) is `head` followed by the `data` of every chunk in order. A tool asks for `next` of the last answer until `first` equals `next`, and takes the newest `head` each time. When `first` is larger than what it asked for, the chunks between are gone. One answer has at most 1 MB.
+- `audio/record`, `audio/profile`, `audio/encode`, `cpu` and `progress` came with mkaudio 0.17.0; an older engine leaves them out (404 for the paths, with `{"error":"not found"}` and no `ok`).
 - `output` is the chosen output preset, empty for none; the presets are the `snapshots` with `"output":true`. `intensity` is the one set, `weight` how far the snapshot is on now.
 - `sends` and `effects` of a bus, in the order they play: `amount` and `on` as they are now, with the snapshots; `gain` is what a compressor or limiter turns the bus down to. The fixed effects of a bus (`compressor true`) are not in the list.
 - `hdr`: a bus with a loudness window, `top` its loudest sound now in dB. A voice has `hdr` (dB) only while that turns it up or down.
