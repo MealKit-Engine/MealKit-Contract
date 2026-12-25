@@ -154,7 +154,7 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 
 | Path | Query / body | What |
 |---|---|---|
-| `GET audio/state` | `since` (a drop number) | the state below |
+| `GET audio/state` | `since` (a drop number), `notices` (a notice number) | the state below |
 | `POST audio/play` | `event`, `p.<name>=<number>` or `p.<name>=<state>` for each parameter | plays the event at the listener; 404 `{"ok":false,"error":"…"}` when the loaded events file has no such event, or its parameter has states and the value is neither one of them nor a number |
 | `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. At most 16 parameters. Same 404 |
 | `POST audio/reload` | optional `clips` (names as in the events file, one per line) | reads the events file again (a tool calls it after saving) and ends a preview. With `clips` only these clip files are read again, and a preview stays: `{"ok":true,"clips":1}`, how many were read |
@@ -172,9 +172,11 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
  "output":"night",
  "snapshots":[{"name":"pause","on":false,"weight":0,"intensity":1,"priority":0,"output":false}],
  "hdr":[{"bus":"sfx","top":6.5,"window":30}],
- "spatial":{"rays":8,"occluded":1,"zone":""},
+ "spatial":{"rays":8,"occluded":1,"zone":"","surface":"wood","surfaceEvent":"step"},
  "dropSeq":57,
  "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
+ "noticeSeq":9,
+ "notices":[{"seq":8,"kind":"musicBeat","name":"calm","bar":4,"beat":1,"late":0.004},{"seq":9,"kind":"ended","name":"hit","reason":"finished","late":0.01}],
  "lines":[{"event":"hello","playing":true,"priority":50,"waited":0}],
  "banks":[{"name":"match","loaded":true,"events":7,"bytes":123456}],
  "preview":{"session":"5f0c9a1e","seconds":3.2}}
@@ -192,6 +194,10 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - `sends` and `effects` of a bus, in the order they play: `amount` and `on` as they are now, with the snapshots; `gain` is what a compressor or limiter turns the bus down to. The fixed effects of a bus (`compressor true`) are not in the list.
 - `hdr`: a bus with a loudness window, `top` its loudest sound now in dB. A voice has `hdr` (dB) only while that turns it up or down.
 - `audio/snapshot`, `audio/output` and these fields came with mkaudio 0.12.0; an older engine leaves them out (404 for the paths, with `{"error":"not found"}` and no `ok`).
+- `noticeSeq` and `notices` are there only with `notices=<n>` in the request: what sounds and music did, oldest first, with `seq > n`. They are numbered and followed like the drops; start with `notices=0`. The game records from the first such request until about 5 seconds after the last one, and keeps the last 256.
+- `kind` is `started`, `marker` or `ended` (`name` is the event), or `musicStarted`, `musicEnded`, `musicBar`, `musicBeat` or `musicMarker` (`name` is the track); a tool skips kinds it doesn't know. `marker` comes with the two marker kinds, `bar` and `beat` with `musicBar` and `musicBeat`, `reason` with the two ended kinds: `finished`, `stopped`, `cut` (while playing, for another sound) or `dropped` (never started). `late` is how many seconds before the game's update it happened.
+- `spatial.surface` is the floor material the last sound with a `surface` parameter got, and `surfaceEvent` that sound. Both are empty when there was none.
+- `notices`, `noticeSeq`, `spatial.surface` and `spatial.surfaceEvent` came with mkaudio 0.13.0; an older engine ignores the query and leaves the fields out.
 - `preview` is there only while a tool previews: whose it is, and the seconds until it ends by itself.
 
 **Preview** (`audio/preview`, form body): a tool lets its unsaved edits be heard. The engine writes no file, and the file on disk always wins.
