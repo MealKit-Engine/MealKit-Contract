@@ -161,19 +161,20 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 | `POST audio/preview` | `session`, optional `text`, `muteEvents`, `soloEvents`, `muteBuses`, `soloBuses`, `end=1` | an events file that isn't saved is heard instead of the one on disk (below) |
 | `POST audio/snapshot` | `name`, and `on` (`0` or `1`), `intensity` (0 to 1) or both | turns a snapshot of the loaded events file on or off, or sets how much of it is heard. The game may set it again itself. 404: no such snapshot; 400: a bad value, or it is an output preset |
 | `POST audio/output` | `name`, empty for none | the output preset (headphones, TV, night), one at a time, until another one is chosen. 404: no such preset; 400: no `name` |
-| `POST audio/music` | `track`, `section`, `next=1` or `stop=1`, and `at` (`immediate`, `beat` or `bar`) with the first three | plays a track or playlist (without `at`: where the track says), goes to a section of the track that plays (next bar), takes the next track of the playlist, or stops the music. One of the four; `track` and `section` go together only when that track plays. The game may choose something else itself. 404: no such track or section; 400: anything else, also `next` without a playlist |
+| `POST audio/music` | `track`, `section`, `next=1` or `stop=1`, and `at` (`immediate`, `beat` or `bar`) with the first three | plays a track or playlist (without `at`: where the track says), goes to a section of the track that plays (next bar), takes the next track of the playlist, or stops the music. One of the four; `track` and `section` go together only when that track, or the playlist it belongs to, plays. The game may choose something else itself. 404: no such track or section; 400: anything else, also `next` without a playlist |
 
 ```json
 {"file":"…/sounds.events","events":12,
  "stats":{"realVoices":3,"virtualVoices":1,"updateMs":0.05,"clipBytes":1234567},
- "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0,"params":{"speed":6.5}}],
+ "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0,"room":"cellar","path":"portal","listener":0,"blocked":0.4,"params":{"speed":6.5}}],
  "buses":[{"name":"master","volume":1,"mix":1,"peak":0.4,"duck":1,"snapshot":1,
            "sends":[{"bus":"hall","amount":0.25}],"effects":[{"id":"grit","kind":"distortion","on":true,"gain":1}]}],
  "music":{"track":"calm","next":"","bar":4,"beat":1.5,"section":"a","nextSection":"b","nextIn":2.1,"playlist":"","bpm":120,"beats":4},
  "output":"night",
  "snapshots":[{"name":"pause","on":false,"weight":0,"intensity":1,"priority":0,"output":false}],
  "hdr":[{"bus":"sfx","top":6.5,"window":30}],
- "spatial":{"rays":8,"occluded":1,"zone":"","surface":"wood","surfaceEvent":"step"},
+ "spatial":{"rays":8,"occluded":1,"zone":"","surface":"wood","surfaceEvent":"step",
+            "rooms":["hall","cellar"],"portals":[{"name":"door","open":1,"a":"hall","b":"cellar"}],"spatializer":"","channels":2},
  "dropSeq":57,
  "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
  "noticeSeq":9,
@@ -198,6 +199,9 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - `noticeSeq` and `notices` are there only with `notices=<n>` in the request: what sounds and music did, oldest first, with `seq > n`. They are numbered and followed like the drops; start with `notices=0`. The game records from the first such request until about 5 seconds after the last one, and keeps the last 256.
 - `kind` is `started`, `marker` or `ended` (`name` is the event), or `musicStarted`, `musicEnded`, `musicBar`, `musicBeat`, `musicMarker` or `musicSection` (a section begins, also again; `name` is the track); a tool skips kinds it doesn't know. `marker` comes with the two marker kinds, `section` with `musicSection`, `bar` and `beat` with `musicBar` and `musicBeat`, `reason` with the two ended kinds: `finished`, `stopped`, `cut` (while playing, for another sound) or `dropped` (never started). `late` is how many seconds before the game's update it happened.
 - `spatial.surface` is the floor material the last sound with a `surface` parameter got, and `surfaceEvent` that sound. Both are empty when there was none.
+- `blocked` of a voice: how much of it walls hide, 0 to 1. `listener` is the one that hears it, 0 unless the game has several. `room` (empty: outside every room) and `path` (`direct`, or `portal` when it is heard through a door or window) are there only while the scene has rooms.
+- `spatial.rooms` are the names of the rooms, `spatial.portals` the openings between them: `open` 0 to 1, `a` and `b` the rooms on the two sides (empty: outside). A portal with `a` equal to `b` does nothing. `spatial.spatializer` is what gives directions on headphones now, empty for plain panning; `spatial.channels` the mixed channels (2, 6 or 8).
+- `blocked`, `listener`, `room`, `path`, and `rooms`, `portals`, `spatializer` and `channels` of `spatial` came with mkaudio 0.15.0; an older engine leaves them out.
 - `music`: `section` is the one that plays, empty for a track without sections. `nextSection` is there once the jump is decided, `nextIn` seconds before it; otherwise empty and 0. `playlist` is the playlist the track belongs to. `bpm` and `beats` (per bar) are those at this point of the track.
 - `audio/music`, the kind `musicSection` and the fields of `music` from `section` on came with mkaudio 0.14.0; an older engine leaves them out (404 for the path, with `{"error":"not found"}` and no `ok`).
 - `notices`, `noticeSeq`, `spatial.surface` and `spatial.surfaceEvent` came with mkaudio 0.13.0; an older engine ignores the query and leaves the fields out.
