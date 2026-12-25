@@ -175,7 +175,8 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
  "snapshots":[{"name":"pause","on":false,"weight":0,"intensity":1,"priority":0,"output":false}],
  "hdr":[{"bus":"sfx","top":6.5,"window":30}],
  "spatial":{"rays":8,"occluded":1,"zone":"","surface":"wood","surfaceEvent":"step",
-            "rooms":["hall","cellar"],"portals":[{"name":"door","open":1,"a":"hall","b":"cellar"}],"spatializer":"","channels":2},
+            "rooms":["hall","cellar"],"portals":[{"name":"door","open":1,"a":"hall","b":"cellar","x":0,"y":1,"z":4,"hw":0.5,"hh":1,"yaw":0}],
+            "roomBoxes":[{"room":"hall","x":-5,"y":1,"z":0,"hx":5,"hy":2,"hz":5,"yaw":0}],"listeners":[{"listener":0,"x":-2,"y":1.6,"z":0,"yaw":1.57}],"spatializer":"","channels":2},
  "dropSeq":57,
  "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
  "noticeSeq":9,
@@ -204,8 +205,9 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - `kind` is `started`, `marker` or `ended` (`name` is the event), or `musicStarted`, `musicEnded`, `musicBar`, `musicBeat`, `musicMarker` or `musicSection` (a section begins, also again; `name` is the track); a tool skips kinds it doesn't know. `marker` comes with the two marker kinds, `section` with `musicSection`, `bar` and `beat` with `musicBar` and `musicBeat`, `reason` with the two ended kinds: `finished`, `stopped`, `cut` (while playing, for another sound) or `dropped` (never started). `late` is how many seconds before the game's update it happened.
 - `spatial.surface` is the floor material the last sound with a `surface` parameter got, and `surfaceEvent` that sound. Both are empty when there was none.
 - `blocked` of a voice: how much of it walls hide, 0 to 1. `listener` is the one that hears it, 0 unless the game has several. `room` (empty: outside every room) and `path` (`direct`, or `portal` when it is heard through a door or window) are there only while the scene has rooms.
-- `spatial.rooms` are the names of the rooms, `spatial.portals` the openings between them: `open` 0 to 1, `a` and `b` the rooms on the two sides (empty: outside). A portal with `a` equal to `b` does nothing. `spatial.spatializer` is what gives directions on headphones now, empty for plain panning; `spatial.channels` the mixed channels (2, 6 or 8).
-- `blocked`, `listener`, `room`, `path`, and `rooms`, `portals`, `spatializer` and `channels` of `spatial` came with mkaudio 0.15.0; an older engine leaves them out.
+- `spatial.rooms` are the names of the rooms, `spatial.portals` the openings between them: `open` 0 to 1, `a` and `b` the rooms on the two sides (empty: outside). A portal with `a` equal to `b` does nothing. `x`, `y`, `z` is its middle, `hw` and `hh` half its width and height.
+- `spatial.roomBoxes`: the boxes the rooms are made of (a room may have several), with the middle and half sizes. `spatial.listeners`: who hears, by the number `listener` of a voice. For a map from above: y is up, and `yaw` (radians) turns around it, so that a box's own x axis, and the width of a portal, points to (cos yaw, 0, -sin yaw), and a listener looks to (sin yaw, 0, cos yaw). A box that is tilted as well is only told by its yaw. `spatial.spatializer` is what gives directions on headphones now, empty for plain panning; `spatial.channels` the mixed channels (2, 6 or 8).
+- `blocked`, `listener`, `room`, `path`, and `rooms`, `portals`, `roomBoxes`, `listeners`, `spatializer` and `channels` of `spatial` came with mkaudio 0.15.0; an older engine leaves them out.
 - `music`: `section` is the one that plays, empty for a track without sections. `nextSection` is there once the jump is decided, `nextIn` seconds before it; otherwise empty and 0. `playlist` is the playlist the track belongs to. `bpm` and `beats` (per bar) are those at this point of the track.
 - `audio/music`, the kind `musicSection` and the fields of `music` from `section` on came with mkaudio 0.14.0; an older engine leaves them out (404 for the path, with `{"error":"not found"}` and no `ok`).
 - `notices`, `noticeSeq`, `spatial.surface` and `spatial.surfaceEvent` came with mkaudio 0.13.0; an older engine ignores the query and leaves the fields out.
