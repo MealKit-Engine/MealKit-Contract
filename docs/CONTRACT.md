@@ -159,14 +159,19 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 | `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. At most 16 parameters. Same 404 |
 | `POST audio/reload` | optional `clips` (names as in the events file, one per line) | reads the events file again (a tool calls it after saving) and ends a preview. With `clips` only these clip files are read again, and a preview stays: `{"ok":true,"clips":1}`, how many were read |
 | `POST audio/preview` | `session`, optional `text`, `muteEvents`, `soloEvents`, `muteBuses`, `soloBuses`, `end=1` | an events file that isn't saved is heard instead of the one on disk (below) |
+| `POST audio/snapshot` | `name`, and `on` (`0` or `1`), `intensity` (0 to 1) or both | turns a snapshot of the loaded events file on or off, or sets how much of it is heard. The game may set it again itself. 404: no such snapshot; 400: a bad value, or it is an output preset |
+| `POST audio/output` | `name`, empty for none | the output preset (headphones, TV, night), one at a time, until another one is chosen. 404: no such preset; 400: no `name` |
 
 ```json
 {"file":"…/sounds.events","events":12,
  "stats":{"realVoices":3,"virtualVoices":1,"updateMs":0.05,"clipBytes":1234567},
  "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0,"params":{"speed":6.5}}],
- "buses":[{"name":"master","volume":1,"mix":1,"peak":0.4,"duck":1,"snapshot":1}],
+ "buses":[{"name":"master","volume":1,"mix":1,"peak":0.4,"duck":1,"snapshot":1,
+           "sends":[{"bus":"hall","amount":0.25}],"effects":[{"id":"grit","kind":"distortion","on":true,"gain":1}]}],
  "music":{"track":"calm","next":"","bar":4,"beat":1.5},
- "snapshots":[{"name":"pause","on":false,"weight":0}],
+ "output":"night",
+ "snapshots":[{"name":"pause","on":false,"weight":0,"intensity":1,"priority":0,"output":false}],
+ "hdr":[{"bus":"sfx","top":6.5,"window":30}],
  "spatial":{"rays":8,"occluded":1,"zone":""},
  "dropSeq":57,
  "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
@@ -183,6 +188,10 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - To follow them, a tool remembers `dropSeq` and sends it as the next `since`. A first `seq` greater than `since + 1` means the ones between were forgotten. A `dropSeq` smaller than the remembered one means the audio started over: forget the number and ask again without `since`.
 - `lines`: the line playing now first, then the waiting ones in the order they will play; `waited` in seconds.
 - `banks`: `name` is empty for the events without a bank, which are always loaded. `bytes` are the decoded clips the bank's events use; a clip two banks share counts in both, so `clipBytes` can be less than the sum.
+- `output` is the chosen output preset, empty for none; the presets are the `snapshots` with `"output":true`. `intensity` is the one set, `weight` how far the snapshot is on now.
+- `sends` and `effects` of a bus, in the order they play: `amount` and `on` as they are now, with the snapshots; `gain` is what a compressor or limiter turns the bus down to. The fixed effects of a bus (`compressor true`) are not in the list.
+- `hdr`: a bus with a loudness window, `top` its loudest sound now in dB. A voice has `hdr` (dB) only while that turns it up or down.
+- `audio/snapshot`, `audio/output` and these fields came with mkaudio 0.12.0; an older engine leaves them out (404 for the paths, with `{"error":"not found"}` and no `ok`).
 - `preview` is there only while a tool previews: whose it is, and the seconds until it ends by itself.
 
 **Preview** (`audio/preview`, form body): a tool lets its unsaved edits be heard. The engine writes no file, and the file on disk always wins.
