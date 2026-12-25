@@ -157,7 +157,8 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 | `GET audio/state` | `since` (a drop number) | the state below |
 | `POST audio/play` | `event`, `p.<name>=<number>` or `p.<name>=<state>` for each parameter | plays the event at the listener; 404 `{"ok":false,"error":"…"}` when the loaded events file has no such event, or its parameter has states and the value is neither one of them nor a number |
 | `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. At most 16 parameters. Same 404 |
-| `POST audio/reload` | | reads the events file again (a tool calls it after saving) |
+| `POST audio/reload` | optional `clips` (names as in the events file, one per line) | reads the events file again (a tool calls it after saving) and ends a preview. With `clips` only these clip files are read again, and a preview stays: `{"ok":true,"clips":1}`, how many were read |
+| `POST audio/preview` | `session`, optional `text`, `muteEvents`, `soloEvents`, `muteBuses`, `soloBuses`, `end=1` | an events file that isn't saved is heard instead of the one on disk (below) |
 
 ```json
 {"file":"…/sounds.events","events":12,
@@ -170,7 +171,8 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
  "dropSeq":57,
  "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
  "lines":[{"event":"hello","playing":true,"priority":50,"waited":0}],
- "banks":[{"name":"match","loaded":true,"events":7,"bytes":123456}]}
+ "banks":[{"name":"match","loaded":true,"events":7,"bytes":123456}],
+ "preview":{"session":"5f0c9a1e","seconds":3.2}}
 ```
 
 - `clipBytes`, `dropSeq`, `drops`, `lines`, `banks` and the path `audio/say` came with mkaudio 0.7.1; an older engine leaves them out (404 for the path). It also ignores `since`.
@@ -181,6 +183,29 @@ Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound
 - To follow them, a tool remembers `dropSeq` and sends it as the next `since`. A first `seq` greater than `since + 1` means the ones between were forgotten. A `dropSeq` smaller than the remembered one means the audio started over: forget the number and ask again without `since`.
 - `lines`: the line playing now first, then the waiting ones in the order they will play; `waited` in seconds.
 - `banks`: `name` is empty for the events without a bank, which are always loaded. `bytes` are the decoded clips the bank's events use; a clip two banks share counts in both, so `clipBytes` can be less than the sum.
+- `preview` is there only while a tool previews: whose it is, and the seconds until it ends by itself.
+
+**Preview** (`audio/preview`, form body): a tool lets its unsaved edits be heard. The engine writes no file, and the file on disk always wins.
+
+| Field | What |
+|---|---|
+| `session` | a random word the tool makes at each start; required |
+| `text` | the whole events file, at most 4 MiB. Without it the request only keeps the preview alive (and sets the lists below) |
+| `muteEvents`, `soloEvents`, `muteBuses`, `soloBuses` | names, one per line. Left out: as before; empty: none |
+| `end` | `1`: back to the file on disk. Nothing happens when another session previews |
+
+| Answer | When |
+|---|---|
+| 200 `{"ok":true,"events":12,"warnings":["line 4: …"]}` | taken; at most 20 warnings |
+| 400 `{"ok":false,"error":"line 3: …"}` | no `session`, or the text has errors: the sound stays as it was |
+| 409 | a request without `text`, and this session has no preview (any more) |
+| 413 | `text` is too long: the sound stays as it was |
+| 404 | an engine older than mkaudio 0.11.0: the tool has to save and call `audio/reload` |
+
+- A preview ends 5 seconds after the last request of its session (send one every 1 to 2 seconds), when the events file on disk changes, on `audio/reload` without `clips`, and when another session sends a `text`: the last one wins, and the first gets 409. Then the file on disk is heard, and nothing is muted.
+- The seconds are those of the game's updates, a slow one counting as 0.25 at most, so a loading screen doesn't end a preview.
+- Sounds that are playing go on with the new values; one whose event is gone stops.
+- `audio/preview`, `clips` and `preview` came with mkaudio 0.11.0. An older engine ignores `clips` and reads the events file.
 
 ### Agent service
 
