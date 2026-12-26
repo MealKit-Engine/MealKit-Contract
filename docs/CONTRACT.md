@@ -133,7 +133,7 @@ Several instances of one project (an editor plus game windows) each have their o
 - Requests with an `Origin` header (browsers) are refused unless the service allows that origin, so web pages can't call the local server.
 - The host handles requests on its main thread between frames: keep them short.
 
-`live::kProtocol` (currently **1**) is bumped when a path or response shape changes. Tools say which version they speak in their manifest.
+`live::kProtocol` (currently **1**) is bumped when a path or response shape changes in a way that breaks a tool that knows the old one. An added path, query or field doesn't bump it: tools ignore fields they don't know, and take a missing one (or a 404 on the path) as an older engine. Tools say which version they speak in their manifest.
 
 ### Scene service
 
@@ -147,6 +147,103 @@ The editor adds `scene/` so the MkRender scene editor can use the editor's play 
 | `POST scene/look` | `file`, `camera` (virtual camera id) or `cutscene` (name) | in edit mode: the editor's view looks through that virtual camera, or previews the cutscene |
 
 Errors are `{"ok":false,"error":"…"}` with 409 (`play` and `look` while the editor is playing, game code not loaded, the scene file is missing or cannot be opened) or 404 (no such virtual camera or cutscene).
+
+### Audio service
+
+Games and the editor add `audio/` for MkAudio and the MCP bridge: what the sound is doing, and hearing an event in the game. It never touches the simulation. Without audio every path answers 503 `{"ok":false,"error":"no audio"}`.
+
+| Path | Query / body | What |
+|---|---|---|
+| `GET audio/state` | `since` (a drop number), `notices` (a notice number) | the state below |
+| `POST audio/play` | `event`, `p.<name>=<number>` or `p.<name>=<state>` for each parameter | plays the event at the listener; 404 `{"ok":false,"error":"…"}` when the loaded events file has no such event, or its parameter has states and the value is neither one of them nor a number |
+| `POST audio/say` | the same | plays it as a dialogue line, which waits for the line playing now. At most 16 parameters. Same 404. `event` may also be the name of a dialogue: its lines have conditions, and the parameters (`p.speaker=<name>` too) pick one. There any word is accepted |
+| `POST audio/language` | `language` | voices from `assets/voices/<language>/` until the player's settings change it. 404: no such folder; 400: no `language` |
+| `POST audio/reload` | optional `clips` (names as in the events file, one per line) | reads the events file again (a tool calls it after saving) and ends a preview. With `clips` only these clip files are read again, and a preview stays: `{"ok":true,"clips":1}`, how many were read |
+| `POST audio/preview` | `session`, optional `text`, `muteEvents`, `soloEvents`, `muteBuses`, `soloBuses`, `end=1` | an events file that isn't saved is heard instead of the one on disk (below) |
+| `POST audio/snapshot` | `name`, and `on` (`0` or `1`), `intensity` (0 to 1) or both | turns a snapshot of the loaded events file on or off, or sets how much of it is heard. The game may set it again itself. 404: no such snapshot; 400: a bad value, or it is an output preset |
+| `POST audio/output` | `name`, empty for none | the output preset (headphones, TV, night), one at a time, until another one is chosen. 404: no such preset; 400: no `name` |
+| `POST audio/music` | `track`, `section`, `next=1` or `stop=1`, and `at` (`immediate`, `beat` or `bar`) with the first three | plays a track or playlist (without `at`: where the track says), goes to a section of the track that plays (next bar), takes the next track of the playlist, or stops the music. One of the four; `track` and `section` go together only when that track, or the playlist it belongs to, plays. The game may choose something else itself. 404: no such track or section; 400: anything else, also `next` without a playlist |
+| `POST audio/record` | `on` (`0` or `1`), optional `maxSeconds` (10 to 7200) and `audio=1` | records what the mixer does 30 times a second, with `audio=1` also the sound of the last 120 s. `on=1` again starts anew; after `on=0` the recording stays until then. 400: a bad value |
+| `GET audio/record` | nothing | `{"on":true,"seconds":12.0,"bytes":240000,"dropped":0}`: what is kept, and how many chunks of a second went from the start because of the limits |
+| `GET audio/record/data` | `chunk` (a chunk number, 0 at first) | `{"ok":true,"first":0,"next":12,"head":"…","data":"…"}` in base64, below. 404 with `"ok":false`: nothing was recorded |
+| `POST audio/profile` | `on` (`0` or `1`) | measures the CPU time of the buses: `cpu` is in the state until 5 seconds after the last `GET audio/state` |
+| `POST audio/encode` | `clip` (name as in the events file), `codec` (`none`, `vorbis 1` to `10`, `opus 16` to `256`, `adpcm`) | `{"ok":true,"before":88244,"after":9120,"data":"…"}`: the file as the export packs it, in base64. 404 with `"ok":false`: no such clip; 400: not a plain PCM or float WAV, or this program has no such encoder; 413: too long |
+
+```json
+{"file":"…/sounds.events","events":12,
+ "stats":{"realVoices":3,"virtualVoices":1,"updateMs":0.05,"clipBytes":1234567},
+ "voices":[{"event":"hit","virtual":false,"loop":false,"audibility":0.8,"distance":2.5,"occlusion":0,"room":"cellar","path":"portal","listener":0,"blocked":0.4,"clip":"sounds/hit_1.wav","params":{"speed":6.5}}],
+ "buses":[{"name":"master","volume":1,"mix":1,"peak":0.4,"duck":1,"snapshot":1,
+           "sends":[{"bus":"hall","amount":0.25}],"effects":[{"id":"grit","kind":"distortion","on":true,"gain":1}]}],
+ "music":{"track":"calm","next":"","bar":4,"beat":1.5,"section":"a","nextSection":"b","nextIn":2.1,"playlist":"","bpm":120,"beats":4},
+ "output":"night",
+ "snapshots":[{"name":"pause","on":false,"weight":0,"intensity":1,"priority":0,"output":false}],
+ "hdr":[{"bus":"sfx","top":6.5,"window":30}],
+ "spatial":{"rays":8,"occluded":1,"zone":"","surface":"wood","surfaceEvent":"step",
+            "rooms":["hall","cellar"],"portals":[{"name":"door","open":1,"a":"hall","b":"cellar","x":0,"y":1,"z":4,"hw":0.5,"hh":1,"yaw":0}],
+            "roomBoxes":[{"room":"hall","x":-5,"y":1,"z":0,"hx":5,"hy":2,"hz":5,"yaw":0}],"listeners":[{"listener":0,"x":-2,"y":1.6,"z":0,"yaw":1.57}],"spatializer":"","channels":2},
+ "dropSeq":57,
+ "drops":[{"seq":56,"event":"hit","reason":"cooldown","age":0.12}],
+ "noticeSeq":9,
+ "notices":[{"seq":8,"kind":"musicBeat","name":"calm","bar":4,"beat":1,"late":0.004},{"seq":9,"kind":"ended","name":"hit","reason":"finished","late":0.01}],
+ "lines":[{"event":"hello","playing":true,"priority":50,"waited":0,"dialogue":"greet","speaker":"guard","mouth":0.4}],
+ "language":"en","voiceLanguages":["en","ko"],"subtitles":[{"key":"line.hello","speaker":"guard","left":1.2}],
+ "banks":[{"name":"match","loaded":true,"events":7,"bytes":123456}],
+ "cpu":{"load":0.12,"loadMax":0.31,"overruns":0,"voicesUs":410,"buses":[{"name":"sfx","filterUs":0,"eqUs":12,"compressorUs":9,"echoUs":0,"reverbUs":80,"limiterUs":0,"effectsUs":30,"maxUs":150}]},
+ "preview":{"session":"5f0c9a1e","seconds":3.2}}
+```
+
+- `clipBytes`, `dropSeq`, `drops`, `lines`, `banks` and the path `audio/say` came with mkaudio 0.7.1; an older engine leaves them out (404 for the path). It also ignores `since`.
+- A state is a name the events file gives to a value of a parameter (`surface.state wood 1`, so `p.surface=wood`). States, and more than the event's own parameter in `audio/say`, came with mkaudio 0.9.0; an older engine reads a name as 0. A tool that knows the file can always send the number.
+- `params` of a voice: the values of its parameters now, after their range and speed (a state is its number). It came with mkaudio 0.10.0 and is left out when the event has none.
+- `drops`: sounds that were asked for and not heard, or cut short, oldest first. `reason` is short English text (`cooldown`, `voice limit`, `missing clip`, ...; new ones may come), `age` the seconds since then. The game keeps the last 256.
+- `seq` counts 1, 2, 3... and `dropSeq` is the newest number (0: none yet). `since=<n>` gives only the drops with `seq > n`; without it, all that are kept.
+- To follow them, a tool remembers `dropSeq` and sends it as the next `since`. A first `seq` greater than `since + 1` means the ones between were forgotten. A `dropSeq` smaller than the remembered one means the audio started over: forget the number and ask again without `since`.
+- `lines`: the line playing now first, then the waiting ones in the order they will play; `waited` in seconds.
+- `dialogue` and `speaker` of a line are left out when it has none; `mouth` (0 to 1, how far the mouth is open) comes with `speaker`.
+- `language` is the language chosen for the voices (a clip without a recording in it is heard in another one), `voiceLanguages` the folders there are, `subtitles` what is on the screen now with the seconds `left`. These, the fields above, `audio/language` and dialogue names in `audio/say` came with mkaudio 0.16.0; an older engine leaves them out (404 for the path, with `{"error":"not found"}` and no `ok`).
+- `banks`: `name` is empty for the events without a bank, which are always loaded. `bytes` are the decoded clips the bank's events use; a clip two banks share counts in both, so `clipBytes` can be less than the sum. A bank that loads in the background is not `loaded` yet and has `progress`, 0 to 1.
+- `cpu` is there only while `audio/profile` is on. `load` is the time the audio thread needs for a block, divided by the length of the block, as the average of the last second; `loadMax` is the largest, and `overruns` counts blocks over 1. Times are microseconds per block: `voicesUs` for all voices together, and per bus its fixed effects, the ones of its `effect` lines (`effectsUs`) and the longest block (`maxUs`).
+- A recording (`.mkas`) is `head` followed by the `data` of every chunk in order. A tool asks for `next` of the last answer until `first` equals `next`, and takes the newest `head` each time. When `first` is larger than what it asked for, the chunks between are gone. One answer has at most 1 MB.
+- `audio/record`, `audio/profile`, `audio/encode`, `cpu` and `progress` came with mkaudio 0.17.0; an older engine leaves them out (404 for the paths, with `{"error":"not found"}` and no `ok`).
+- `output` is the chosen output preset, empty for none; the presets are the `snapshots` with `"output":true`. `intensity` is the one set, `weight` how far the snapshot is on now.
+- `sends` and `effects` of a bus, in the order they play: `amount` and `on` as they are now, with the snapshots; `gain` is what a compressor or limiter turns the bus down to. The fixed effects of a bus (`compressor true`) are not in the list.
+- `hdr`: a bus with a loudness window, `top` its loudest sound now in dB. A voice has `hdr` (dB) only while that turns it up or down.
+- `audio/snapshot`, `audio/output` and these fields came with mkaudio 0.12.0; an older engine leaves them out (404 for the paths, with `{"error":"not found"}` and no `ok`).
+- `noticeSeq` and `notices` are there only with `notices=<n>` in the request: what sounds and music did, oldest first, with `seq > n`. They are numbered and followed like the drops; start with `notices=0`. The game records from the first such request until about 5 seconds after the last one, and keeps the last 256.
+- `kind` is `started`, `marker` or `ended` (`name` is the event), or `musicStarted`, `musicEnded`, `musicBar`, `musicBeat`, `musicMarker` or `musicSection` (a section begins, also again; `name` is the track); a tool skips kinds it doesn't know. `marker` comes with the two marker kinds, `section` with `musicSection`, `bar` and `beat` with `musicBar` and `musicBeat`, `reason` with the two ended kinds: `finished`, `stopped`, `cut` (while playing, for another sound) or `dropped` (never started). `late` is how many seconds before the game's update it happened.
+- `spatial.surface` is the floor material the last sound with a `surface` parameter got, and `surfaceEvent` that sound. Both are empty when there was none.
+- `blocked` of a voice: how much of it walls hide, 0 to 1. `listener` is the one that hears it, 0 unless the game has several. `room` (empty: outside every room) and `path` (`direct`, or `portal` when it is heard through a door or window) are there only while the scene has rooms.
+- `spatial.rooms` are the names of the rooms, `spatial.portals` the openings between them: `open` 0 to 1, `a` and `b` the rooms on the two sides (empty: outside). A portal with `a` equal to `b` does nothing. `x`, `y`, `z` is its middle, `hw` and `hh` half its width and height.
+- `spatial.roomBoxes`: the boxes the rooms are made of (a room may have several), with the middle and half sizes. `spatial.listeners`: who hears, by the number `listener` of a voice. For a map from above: y is up, and `yaw` (radians) turns around it, so that a box's own x axis, and the width of a portal, points to (cos yaw, 0, -sin yaw), and a listener looks to (sin yaw, 0, cos yaw). A box that is tilted as well is only told by its yaw. `spatial.spatializer` is what gives directions on headphones now, empty for plain panning; `spatial.channels` the mixed channels (2, 6 or 8).
+- `clip` of a voice is what it plays now, as the events file names it, or `synth:<id>` for a sound that is made without a file. It came with mkaudio 0.18.0, and is left out while nothing is known.
+- `blocked`, `listener`, `room`, `path`, and `rooms`, `portals`, `roomBoxes`, `listeners`, `spatializer` and `channels` of `spatial` came with mkaudio 0.15.0; an older engine leaves them out.
+- `music`: `section` is the one that plays, empty for a track without sections. `nextSection` is there once the jump is decided, `nextIn` seconds before it; otherwise empty and 0. `playlist` is the playlist the track belongs to. `bpm` and `beats` (per bar) are those at this point of the track.
+- `audio/music`, the kind `musicSection` and the fields of `music` from `section` on came with mkaudio 0.14.0; an older engine leaves them out (404 for the path, with `{"error":"not found"}` and no `ok`).
+- `notices`, `noticeSeq`, `spatial.surface` and `spatial.surfaceEvent` came with mkaudio 0.13.0; an older engine ignores the query and leaves the fields out.
+- `preview` is there only while a tool previews: whose it is, and the seconds until it ends by itself.
+
+**Preview** (`audio/preview`, form body): a tool lets its unsaved edits be heard. The engine writes no file, and the file on disk always wins.
+
+| Field | What |
+|---|---|
+| `session` | a random word the tool makes at each start; required |
+| `text` | the whole events file, at most 4 MiB. Without it the request only keeps the preview alive (and sets the lists below) |
+| `muteEvents`, `soloEvents`, `muteBuses`, `soloBuses` | names, one per line. Left out: as before; empty: none |
+| `end` | `1`: back to the file on disk. Nothing happens when another session previews |
+
+| Answer | When |
+|---|---|
+| 200 `{"ok":true,"events":12,"warnings":["line 4: …"]}` | taken; at most 20 warnings |
+| 400 `{"ok":false,"error":"line 3: …"}` | no `session`, or the text has errors: the sound stays as it was |
+| 409 | a request without `text`, and this session has no preview (any more) |
+| 413 | `text` is too long: the sound stays as it was |
+| 404 | an engine older than mkaudio 0.11.0: the tool has to save and call `audio/reload` |
+
+- A preview ends 5 seconds after the last request of its session (send one every 1 to 2 seconds), when the events file on disk changes, on `audio/reload` without `clips`, and when another session sends a `text`: the last one wins, and the first gets 409. Then the file on disk is heard, and nothing is muted.
+- The seconds are those of the game's updates, a slow one counting as 0.25 at most, so a loading screen doesn't end a preview.
+- Sounds that are playing go on with the new values; one whose event is gone stops.
+- `audio/preview`, `clips` and `preview` came with mkaudio 0.11.0. An older engine ignores `clips` and reads the events file.
 
 ### Agent service
 
