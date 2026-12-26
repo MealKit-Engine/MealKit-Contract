@@ -1,6 +1,6 @@
 # The MealKit tool contract
 
-How the MealKit engine, its editor, MealKit Manager and MealKit tools (separate repositories, separate release cycles) find and talk to each other.
+How the MealKit engine, its editor, MkManager and MealKit tools (separate repositories, separate release cycles) find and talk to each other.
 They share **files and a local HTTP connection only**: no tool links the engine, and one tool build works with every engine that speaks the same contract version.
 
 This page is the spec. `mkcontract` (this repository) is its implementation in C++; anything else (a script, a tool in another language) follows this page.
@@ -37,7 +37,7 @@ Key names never start with `@`, so the format line can't collide with a key. Lin
 
 ## User folder
 
-One folder per user, shared by the editor, MealKit Manager and tools:
+One folder per user, shared by the editor, MkManager and tools:
 
 | OS | Folder |
 |---|---|
@@ -51,12 +51,12 @@ The environment variable `MEALKIT_USER_DIR` replaces the whole folder (tests).
 |---|---|---|
 | `recent_projects.txt` | list | project folders, most recently opened first, at most 100 |
 | `favorite_projects.txt` | list | project folders |
-| `engines.txt` | list | engine folders added by hand in MealKit Manager |
-| `editor_settings.txt` | `key value` | editor settings. Others read `language` (`ko`, `en`) and `toolPath <folder>` (repeatable); MealKit Manager also writes `language` (one line replaced, the rest kept) |
+| `engines.txt` | list | engine folders added by hand in MkManager |
+| `editor_settings.txt` | `key value` | editor settings. Others read `language` (`ko`, `en`) and `toolPath <folder>` (repeatable); MkManager also writes `language` (one line replaced, the rest kept) |
 | `tools/<tool>/` | folder | installed tools, each with a [manifest](#tool-manifest) |
-| `languages/<code>.txt` | folder of files | installed editor language packs: the same file format as the engine's `engine/res/strings/<code>.txt` (`#name = <name in that language>` and `#version = <x.y.z>` header lines, then `source<TAB>translation` lines). MealKit Manager installs and removes them from its release index's `languages` list; the editor reads them at start after its own, and a code the engine already has stays the engine's |
-| `available_tools.txt` | `@format available-tools 1`, then `name<TAB>version<TAB>summary<TAB>icon` lines | tools MealKit Manager can install on this PC (its release index, filtered to the installed engines and this protocol). Rewritten by the Manager when it reads the index; other hosts list the names they don't find installed and send people to the Manager (`MealKitManager --tools`) |
-| `manager/MealKitManager.exe` | file | installed MealKit Manager (the editor starts it when opened without a project) |
+| `languages/<code>.txt` | folder of files | installed editor language packs: the same file format as the engine's `engine/res/strings/<code>.txt` (`#name = <name in that language>` and `#version = <x.y.z>` header lines, then `source<TAB>translation` lines). MkManager installs and removes them from its release index's `languages` list; the editor reads them at start after its own, and a code the engine already has stays the engine's |
+| `available_tools.txt` | `@format available-tools 1`, then `name<TAB>version<TAB>summary<TAB>icon` lines | tools MkManager can install on this PC (its release index, filtered to the installed engines and this protocol). Rewritten by the Manager when it reads the index; other hosts list the names they don't find installed and send people to the Manager (`MkManager --tools`) |
+| `manager/MkManager.exe` | file | installed MkManager (`MealKitManager.exe` before Manager 0.8; `installedManager()` finds either). The editor starts it for new projects, engines and tools |
 
 Folders in lists are absolute, with the OS's separators and no trailing separator. Two entries are the same folder if they are equal after
 resolving `.`/`..` and symbolic links, ignoring case on Windows. Writers remove the old entry of the same folder before adding one.
@@ -73,7 +73,7 @@ these keys through `mkcontract/Project.h` so every start screen and project list
 | `engineVersion`, `created` | the engine that made or upgraded it, and the day it was made |
 | `icon` | PNG relative to the project folder. Blank: `icon.png`; no file: the MealKit logo |
 
-A tool that opens a project adds it to `recent_projects.txt`, like the editor and MealKit Manager do.
+A tool that opens a project adds it to `recent_projects.txt`, like the editor and MkManager do.
 
 ## Tool manifest
 
@@ -96,7 +96,7 @@ opens .events .wav
 | `protocol` | yes | the [live connection](#live-connection) version the tool speaks. Hosts warn and don't open a tool whose version differs from theirs |
 | `version` | no | the tool's own version, shown only |
 | `opens` | no | file extensions the tool opens, space-separated |
-| `summary` | no | one line hosts show under the name (MealKit Manager's Tools page) |
+| `summary` | no | one line hosts show under the name (MkManager's Tools page) |
 | `icon` | no | one keyword hosts pick a picture for (`audio`, `ui`, `render`, ...), like [module icons](#module-icons) |
 
 Unknown keys are reported and ignored.
@@ -386,7 +386,11 @@ Messages are one line each, parts separated by a tab, text parts written with `e
 | `ids <start> <count>` | a block of ids only this editor may use |
 | `peers <n>` | how many editors are in |
 
-`Server` is transport-agnostic (`receive(peer, line)` returns lines for peers); `net::Listener` / `net::Connection` carry the lines over TCP on 127.0.0.1, non-blocking, polled once per frame. `peer` in `welcome` and `op` is the editor's number in the session; it stays the same over a reconnect. `net::Listener::listen(port, error, lan)` listens on 127.0.0.1 only, or on every network card when `lan` is set (then use a room token). An op the rules drop (`delete` of an entity that still has children, `create` with a taken id...) is still numbered, with `ok` 0.
+`Server` is transport-agnostic (`receive(peer, line)` returns lines for peers); `net::Listener` / `net::Connection` carry the lines over TCP on 127.0.0.1, non-blocking, polled once per frame. `peer` in `welcome` and `op` is the editor's number in the session; it stays the same over a reconnect. `net::Listener::listen(port, error, lan)` listens on 127.0.0.1 only, or on every network card when `lan` is set (then use a room token, `net::roomToken()`). An op the rules drop (`delete` of an entity that still has children, `create` with a taken id...) is still numbered, with `ok` 0.
+
+`net::Host` is the host's side of the sockets, the same for every program that hosts: a connection may send one hello of at most 64 KB within 10 seconds, one that is turned away is closed, and at most 16 wait and 64 are open at a time.
+
+The `<file>` of an `asset` or `table` op is a path inside `assets/`: relative, with no `..` part and no `:`. The server answers any other with `ok` 0, and a joiner never takes one as accepted.
 
 ### Server without an editor
 
@@ -394,7 +398,7 @@ Messages are one line each, parts separated by a tab, text parts written with `e
 
 ## Module list
 
-The engine's `tools\module.ps1 search -Tsv -Project <folder>` prints the project's source modules and the registry list for the editor and MealKit Manager:
+The engine's `tools\module.ps1 search -Tsv -Project <folder>` prints the project's source modules and the registry list for the editor and MkManager:
 one item per line, fields separated by tabs (tabs and line breaks inside fields become spaces), UTF-8.
 
 ```text
@@ -411,6 +415,6 @@ an older engine leaves them out and readers take them as blank.
 
 `icon` keywords, in `kModuleIconKeywords`: `gameplay game timer combat health ai map save ui audio render rhi camera physics net online input data asset scene debug tool editor settings loc feedback live session sim`.
 `moduleIconKeyword(icon, tags, name)` picks the one to show: `icon` if it is a keyword, else the first tag that is one (not `engine`), else the name or the part before its `-`, else blank.
-Each program maps keywords to its own pictures (the editor and MealKit Manager use Fluent UI System Icons glyphs, the registry site emoji) and draws a default for blank. New keywords are added at the end.
+Each program maps keywords to its own pictures (the editor and MkManager use Fluent UI System Icons glyphs, the registry site emoji) and draws a default for blank. New keywords are added at the end.
 
 Readers skip unknown lines and ignore extra fields, so new line kinds and columns can be added at the end.

@@ -76,6 +76,25 @@ void testFiles(const fs::path& root) {
     CHECK(readList(list) == (std::vector<std::string>{"one", "two"}));
     CHECK(readList(str(root / "missing.txt")).empty());
 
+    // A save replaces the whole file or nothing, and says when it failed
+    const std::string saved = str(root / "save" / "a.txt");
+    CHECK(writeFile(saved, "long first text") && writeFile(saved, "second"));
+    std::string readBack;
+    CHECK(readFile(saved, readBack) && readBack == "second");
+    CHECK(std::distance(fs::directory_iterator(root / "save"), fs::directory_iterator{}) == 1); // no temporary file left
+    CHECK(!writeFile(str(root / "save"), "a folder"));
+#if !defined(_WIN32)
+    if (fs::exists("/dev/full")) CHECK(!writeFile("/dev/full", "x")); // a full disk
+    fs::permissions(saved, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec);
+    fs::create_symlink("a.txt", root / "save" / "link.txt");
+    CHECK(writeFile(str(root / "save" / "link.txt"), "through the link"));
+    CHECK(fs::is_symlink(root / "save" / "link.txt") && readFile(saved, readBack) && readBack == "through the link");
+    CHECK((fs::status(saved).permissions() & fs::perms::owner_exec) != fs::perms::none);
+    fs::permissions(saved, fs::perms::owner_read);
+    CHECK(!writeFile(saved, "read-only"));
+    fs::permissions(saved, fs::perms::owner_all);
+#endif
+
     const std::string keys = str(root / "keys.txt");
     CHECK(writeFile(keys, "# c\n@format settings 1\nlanguage ko\ntoolPath A\ntoolPath B\n"));
     CHECK(readKey(keys, "language") == "ko");
@@ -558,6 +577,19 @@ void testCoeditAssets() {
     erase.value = "1 2 3";
     server.receive(1, opLine(2, erase));
     CHECK(server.assetOps() == 2);
+
+    // A file outside the project: dropped by the server, and not taken from a server that lets it through
+    for (const char* bad : {"../x.png", "/etc/x", "a/../../x", "a\\..\\x", "C:/x", "\\\\pc\\x", "a:b", "..", ".. /x", ""}) CHECK(!safeAssetPath(bad));
+    for (const char* good : {"terrain/a b.png", "game.tuning", "tables/a..b.table", "./x"}) CHECK(safeAssetPath(good));
+    Op outside = op;
+    outside.key = "../../.bashrc";
+    ServerEvent answer;
+    const std::vector<Server::Out> dropped = server.receive(1, opLine(3, outside));
+    CHECK(dropped.size() == 1 && parseServerLine(dropped[0].line, answer, error) && answer.kind == ServerEvent::Kind::Op && !answer.ok && answer.cseq == 3);
+    CHECK(server.assetOps() == 2);
+    CHECK(parseServerLine("op\t9\t1\t1\t1\t" + escapeText(opText(outside)), answer, error) && !answer.ok);
+    CHECK(!parseServerLine("asset\t" + escapeText(opText(outside)), answer, error));
+    CHECK(!parseServerLine("table\t../x\ttext", answer, error));
     const auto out = join(2, "b");
     size_t assets = 0;
     bool welcomeFirst = !out.empty() && out[0].line.rfind("welcome", 0) == 0;
@@ -681,6 +713,61 @@ void testCoeditResume() {
     CHECK(first(small.receive(3, byeLine()), 99, ServerEvent::Kind::Peers, ev) == false);
     small.receive(3, byeLine());
     CHECK(first(small.receive(4, helloLine("h", "A", "", "ca", static_cast<int64_t>(small.seq()))), 4, ServerEvent::Kind::Reject, ev));
+}
+
+// The host's sockets: a guest with the token gets in and stays, everybody else is closed
+void testCoeditHost() {
+    using namespace coedit;
+    CHECK(net::roomToken().size() == 12 && net::roomToken() != net::roomToken());
+    const std::string token = net::roomToken();
+    Server server("# MealKit scene\n@format scene 5\n", "h", 1000, token);
+    net::Host host;
+    std::string error;
+    CHECK(host.listen(0, error));
+    const auto until = [&](auto&& done) {
+        for (int i = 0; i < 2000 && !done(); ++i) {
+            host.poll(server);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return done();
+    };
+    net::Connection guest, guesser, flood;
+    std::vector<std::string> heard;
+    CHECK(guest.connect("127.0.0.1", host.port(), 1000, error));
+    guest.send(helloLine("h", "A", token, "ca"));
+    CHECK(until([&] {
+        for (std::string& line : guest.poll()) heard.push_back(std::move(line));
+        return !heard.empty();
+    }));
+    CHECK(!heard.empty() && heard[0].rfind("welcome", 0) == 0 && server.participants() == 1);
+
+    heard.clear();
+    CHECK(guesser.connect("127.0.0.1", host.port(), 1000, error));
+    guesser.send(helloLine("h", "B", "000000", "cb"));
+    guesser.send(helloLine("h", "B", token, "cb")); // a second try on the same connection isn't read
+    CHECK(until([&] {
+        for (std::string& line : guesser.poll()) heard.push_back(std::move(line));
+        return !guesser.open();
+    }));
+    CHECK(heard.size() == 1 && heard[0].rfind("reject", 0) == 0 && server.participants() == 1);
+
+    CHECK(flood.connect("127.0.0.1", host.port(), 1000, error));
+    flood.send(std::string(4 * net::Host::kHelloLine, 'x'));
+    CHECK(until([&] {
+        flood.poll();
+        return !flood.open();
+    }));
+
+    std::vector<net::Connection> many(net::Host::kWaiting + 8);
+    for (net::Connection& c : many) c.connect("127.0.0.1", host.port(), 1000, error), host.poll(server);
+    CHECK(host.connections() <= net::Host::kWaiting + 1);
+    CHECK(until([&] {
+        guest.poll();
+        return host.connections() == net::Host::kWaiting + 1;
+    }));
+    CHECK(guest.open() && server.participants() == 1);
+    guest.send(byeLine());
+    CHECK(until([&] { return server.participants() == 0; }));
 }
 
 // Lines that arrive while a line is being sent are not lost
@@ -826,11 +913,17 @@ void testProjects(const fs::path& root) {
 
     CHECK(engineEditor(str(engine)).empty() && engineEditor("").empty());
 #if defined(_WIN32)
-    const fs::path editor = engine / "build" / "Editor" / "bin" / "MealKitEditor.exe";
+    const std::string exe = ".exe";
 #else
-    const fs::path editor = engine / "build" / "Editor" / "bin" / "MealKitEditor";
+    const std::string exe;
 #endif
-    CHECK(writeFile(str(editor), "x") && engineEditor(str(engine)) == str(editor));
+    const fs::path bin = engine / "build" / "Editor" / "bin";
+    CHECK(writeFile(str(bin / ("MealKitEditor" + exe)), "x") && engineEditor(str(engine)) == str(bin / ("MealKitEditor" + exe))); // an older engine
+    CHECK(writeFile(str(bin / ("MkEditor" + exe)), "x") && engineEditor(str(engine)) == str(bin / ("MkEditor" + exe)));
+    CHECK(installedManager().empty());
+    const std::string manager = userPath("manager");
+    CHECK(writeFile(joinPath(manager, "MealKitManager" + exe), "x") && installedManager() == joinPath(manager, "MealKitManager" + exe));
+    CHECK(writeFile(joinPath(manager, "MkManager" + exe), "x") && installedManager() == joinPath(manager, "MkManager" + exe));
 
     addRecentProject(str(noName));
     addRecentProject(str(sample));
@@ -863,6 +956,7 @@ int main() {
     testCoeditResume();
     testCoeditNet();
     testCoeditNetBothWays();
+    testCoeditHost();
 
     fs::remove_all(root, ec);
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);
