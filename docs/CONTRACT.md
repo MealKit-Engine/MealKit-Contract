@@ -56,7 +56,7 @@ The environment variable `MEALKIT_USER_DIR` replaces the whole folder (tests).
 | `tools/<tool>/` | folder | installed tools, each with a [manifest](#tool-manifest) |
 | `languages/<code>.txt` | folder of files | installed editor language packs: the same file format as the engine's `engine/res/strings/<code>.txt` (`#name = <name in that language>` and `#version = <x.y.z>` header lines, then `source<TAB>translation` lines). MkManager installs and removes them from its release index's `languages` list; the editor reads them at start after its own, and a code the engine already has stays the engine's |
 | `available_tools.txt` | `@format available-tools 1`, then `name<TAB>version<TAB>summary<TAB>icon` lines | tools MkManager can install on this PC (its release index, filtered to the installed engines and this protocol). Rewritten by the Manager when it reads the index; other hosts list the names they don't find installed and send people to the Manager (`MkManager --tools`) |
-| `manager/MkManager.exe` | file | installed MkManager (`MealKitManager.exe` before Manager 0.8; `installedManager()` finds either). The editor starts it for new projects, engines and tools |
+| `manager/MkManager.exe` | file | installed MkManager (`installedManager()`). The editor starts it for new projects, engines and tools |
 
 Folders in lists are absolute, with the OS's separators and no trailing separator. Two entries are the same folder if they are equal after
 resolving `.`/`..` and symbolic links, ignoring case on Windows. Writers remove the old entry of the same folder before adding one.

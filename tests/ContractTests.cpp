@@ -918,11 +918,9 @@ void testProjects(const fs::path& root) {
     const std::string exe;
 #endif
     const fs::path bin = engine / "build" / "Editor" / "bin";
-    CHECK(writeFile(str(bin / ("MealKitEditor" + exe)), "x") && engineEditor(str(engine)) == str(bin / ("MealKitEditor" + exe))); // an older engine
     CHECK(writeFile(str(bin / ("MkEditor" + exe)), "x") && engineEditor(str(engine)) == str(bin / ("MkEditor" + exe)));
     CHECK(installedManager().empty());
     const std::string manager = userPath("manager");
-    CHECK(writeFile(joinPath(manager, "MealKitManager" + exe), "x") && installedManager() == joinPath(manager, "MealKitManager" + exe));
     CHECK(writeFile(joinPath(manager, "MkManager" + exe), "x") && installedManager() == joinPath(manager, "MkManager" + exe));
 
     addRecentProject(str(noName));
