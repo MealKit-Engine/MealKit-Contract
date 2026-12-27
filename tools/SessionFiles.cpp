@@ -81,7 +81,7 @@ bool decodePaintPng(const std::string& png, char kind, PaintImage& out) {
 std::string encodePaintPng(const PaintImage& image, char kind) {
     const uint32_t n = image.size;
     const uint64_t bytes = static_cast<uint64_t>(n) * (static_cast<uint64_t>(n) * (kind == 'h' ? 2 : 4) + 1);
-    if (!image.valid() || bytes > INT_MAX) return {};
+    if (!image.valid() || bytes > INT_MAX / 3) return {}; // stb counts in int, and its output buffer doubles as it grows
     std::string raw, out;
     raw.reserve(static_cast<size_t>(bytes));
     for (uint32_t row = 0; row < n; ++row) {
