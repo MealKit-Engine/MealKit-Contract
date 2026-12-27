@@ -179,6 +179,11 @@ bool SessionFiles::save(Server& server, std::vector<std::string>& problems) {
             problem(f.path, f.path + " is not saved: not a .scatter file", problems);
             continue;
         }
+        if (f.kind != 't' && bytes.empty()) { // never an empty file over a map
+            problem(f.path, f.path + " is not saved: the map is too large for this server", problems);
+            ok = false;
+            continue;
+        }
         if (!write(joinPath(m_target, f.path), bytes, problems)) {
             ok = false;
             continue;
