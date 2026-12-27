@@ -1,5 +1,6 @@
 // mkcontract tests (no network, no window): writes a fake user folder, tools and live info files under the build folder and reads them back.
 //   mkcontract_tests   PASS or FAILED at the end
+#include "../tools/SessionFiles.h"
 #include "mkcontract/Client.h"
 #include "mkcontract/Coedit.h"
 #include "mkcontract/CoeditNet.h"
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <random>
 #include <thread>
 #include <string>
@@ -185,6 +187,14 @@ void testTools(const fs::path& root) {
     CHECK(available.size() == 2 && available[1].version == "0.1.5" && available[1].summary.empty());
     // A command line folder comes first and overrides
     CHECK(findTools(toolSearchRoots({str(root / "extra")}))[0].exe.find("other.exe") != std::string::npos);
+
+    // An MCP server: only for hosts that ask for every tool, with the command an AI client starts
+    writeFile(str(installed / "mcp" / kToolManifest), "@format tool 1\nname Bridge\nexe server.mjs\nprotocol 1\nkind mcp\nruntime node\n");
+    CHECK(findTools(roots).size() == 2);
+    const std::vector<ToolManifest> every = findTools(roots, nullptr, true);
+    CHECK(every.size() == 3 && every[1].name == "Bridge" && !every[1].hasWindow() && every[1].warnings.empty() && every[0].hasWindow());
+    CHECK(every.size() == 3 && toolCommand(every[1], "/p q") == (std::vector<std::string>{"node", every[1].exe, "--project", "/p q"}));
+    CHECK(toolCommand(every[0]) == std::vector<std::string>{every[0].exe});
 }
 
 void testJson() {
@@ -557,7 +567,7 @@ void testCoeditAssets() {
     op.type = OpType::Asset;
     op.key = "terrain/a b.png";
     op.how = "h";
-    op.value = "129 3 4 2 1\n0001 ffff";
+    op.value = "129 3 4 2 1 0001ffff";
     Op back;
     std::string error;
     CHECK(parseOp(opText(op), back, error) && back == op);
@@ -576,7 +586,7 @@ void testCoeditAssets() {
     erase.how = "e";
     erase.value = "1 2 3";
     server.receive(1, opLine(2, erase));
-    CHECK(server.assetOps() == 2);
+    CHECK(server.painted().snapshot().size() == 2); // no base reader: the scatter op is kept as it is
 
     // A file outside the project: dropped by the server, and not taken from a server that lets it through
     for (const char* bad : {"../x.png", "/etc/x", "a/../../x", "a\\..\\x", "C:/x", "\\\\pc\\x", "a:b", "..", ".. /x", ""}) CHECK(!safeAssetPath(bad));
@@ -586,7 +596,7 @@ void testCoeditAssets() {
     ServerEvent answer;
     const std::vector<Server::Out> dropped = server.receive(1, opLine(3, outside));
     CHECK(dropped.size() == 1 && parseServerLine(dropped[0].line, answer, error) && answer.kind == ServerEvent::Kind::Op && !answer.ok && answer.cseq == 3);
-    CHECK(server.assetOps() == 2);
+    CHECK(server.painted().snapshot().size() == 2);
     CHECK(parseServerLine("op\t9\t1\t1\t1\t" + escapeText(opText(outside)), answer, error) && !answer.ok);
     CHECK(!parseServerLine("asset\t" + escapeText(opText(outside)), answer, error));
     CHECK(!parseServerLine("table\t../x\ttext", answer, error));
@@ -601,6 +611,172 @@ void testCoeditAssets() {
         }
     }
     CHECK(welcomeFirst && assets == 2);
+}
+
+coedit::Op paintOp(const std::string& file, const char* how, std::string value) { return {coedit::OpType::Asset, 0, file, std::move(value), 0, how}; }
+
+std::string randomRect(std::mt19937& random, uint32_t size, int digits) {
+    const uint32_t w = 1 + random() % 40, h = 1 + random() % 40, x = random() % (size - w + 1), z = random() % (size - h + 1);
+    std::string out;
+    for (uint32_t n : {size, x, z, w, h}) out += std::to_string(n) + " ";
+    for (uint32_t i = 0; i < w * h * static_cast<uint32_t>(digits); ++i) out += "0123456789abcdef"[random() % 16];
+    return out;
+}
+
+// The snapshot brings an editor with the files of the start to the same result as every stroke in order
+void testCoeditPaint() {
+    using namespace coedit;
+    PaintImage height{150, {}}, splat{70, {}};
+    std::vector<ScatterItem> items;
+    std::mt19937 random(7);
+    for (uint32_t i = 0; i < 150 * 150; ++i) height.samples.push_back(random() % 65536);
+    for (uint32_t i = 0; i < 70 * 70; ++i) splat.samples.push_back(static_cast<uint32_t>(random()));
+    const auto place = [&] { return static_cast<float>(random() % 100000) / 977.0f; };
+    for (int i = 0; i < 3000; ++i) items.push_back({place(), place(), place(), place(), place()});
+    const auto reader = [&](const std::string& file, char kind, PaintedFiles::Base& out) {
+        if (file == "gone.scatter") return false;
+        out.image = kind == 'h' ? height : splat;
+        out.items = items;
+        return true;
+    };
+    PaintedFiles host;
+    host.setBaseReader(reader);
+    host.add(paintOp("h.png", "k", "h " + paintHash(height)));
+    host.add(paintOp("t.scatter", "k", "t " + paintHash(items)));
+    PaintImage expected = height;
+    for (int i = 0; i < 60; ++i) {
+        const std::string rect = randomRect(random, 150, 4);
+        host.add(paintOp("h.png", "h", rect));
+        unsigned n[5];
+        int at = 0;
+        CHECK(std::sscanf(rect.c_str(), "%u %u %u %u %u %n", n, n + 1, n + 2, n + 3, n + 4, &at) == 5);
+        for (unsigned k = 0; k < n[3] * n[4]; ++k)
+            expected.samples[(n[2] + k / n[3]) * 150 + n[1] + k % n[3]] = static_cast<uint32_t>(std::stoul(rect.substr(static_cast<size_t>(at) + k * 4, 4), nullptr, 16));
+        host.add(paintOp("s.png", "s", randomRect(random, 70, 8)));
+    }
+    PaintImage now;
+    CHECK(host.image("h.png", 'h', now) && now.samples == expected.samples);
+    // not valid: nothing changes (size, range, digits, length)
+    for (const char* bad : {"149 0 0 1 1 ffff", "150 150 0 1 1 ffff", "150 0 0 1 1 FFFF", "150 0 0 2 1 ffff", "150 0 0 0 1 ", "150 0 0 1 ffff", "150 4294967295 0 2 1 ffffffff"})
+        host.add(paintOp("h.png", "h", bad));
+    CHECK(host.image("h.png", 'h', now) && now.samples == expected.samples);
+
+    const auto scatter = [&](const char* how, const std::string& value) { host.add(paintOp("t.scatter", how, value)); };
+    scatter("a", "1 2 3 4 5;6 7 8 9 10");
+    std::vector<ScatterItem> list;
+    CHECK(host.items("t.scatter", list) && list.size() == 3002 && list.back() == (ScatterItem{6, 7, 8, 9, 10}));
+    scatter("t", "1");
+    scatter("e", "50 50 20");
+    CHECK(host.items("t.scatter", list) && list.size() < 3001 && list.back() == (ScatterItem{1, 2, 3, 4, 5}));
+    const std::vector<ScatterItem> before = list;
+    scatter("x", "0;2;5");
+    CHECK(host.items("t.scatter", list) && list.size() == before.size() - 3 && list[0] == before[1] && list[1] == before[3]);
+    std::string back;
+    for (size_t i : {0, 2, 5}) back += (back.empty() ? "" : ";") + std::to_string(i) + " " + scatterOpItems(before, i, 1);
+    scatter("r", back);
+    CHECK(host.items("t.scatter", list) && list == before);
+    scatter("r", std::to_string(before.size()) + " 1 1 1 1 1"); // at the end
+    CHECK(host.items("t.scatter", list) && list.size() == before.size() + 1 && list.back() == (ScatterItem{1, 1, 1, 1, 1}));
+    for (const auto& [how, value] : {std::pair("t", "99999"), std::pair("x", "3;3"), std::pair("x", "99999"), std::pair("r", "99999 1 1 1 1 1"), std::pair("a", "1 2 3"), std::pair("a", "nan 0 0 0 1"), std::pair("e", "0 0 -1")})
+        scatter(how, value);
+    CHECK(host.items("t.scatter", list) && list.size() == before.size() + 1);
+
+    PaintedFiles newcomer;
+    newcomer.setBaseReader(reader);
+    for (const Op& op : host.snapshot()) {
+        Op parsed;
+        std::string error;
+        CHECK(parseOp(opText(op), parsed, error) && parsed == op);
+        newcomer.add(op);
+    }
+    PaintImage a, b;
+    std::vector<ScatterItem> l;
+    CHECK(host.image("h.png", 'h', a) && newcomer.image("h.png", 'h', b) && a.samples == b.samples);
+    CHECK(host.image("s.png", 's', a) && newcomer.image("s.png", 's', b) && a.samples == b.samples && a.samples != splat.samples);
+    CHECK(newcomer.items("t.scatter", l) && l == list);
+    CHECK(host.snapshot().front().how == "k"); // the start hash stays, so a newcomer with another file is told
+    host.saved("h.png", 'h');
+    CHECK(host.snapshot().front().how == "h");
+
+    // A layer this side doesn't have: every stroke, in order, until it is cleared. One that is empty at the start is known without a file
+    PaintedFiles other;
+    other.setBaseReader(reader);
+    other.add(paintOp("gone.scatter", "e", "1 2 3"));
+    other.add(paintOp("gone.scatter", "a", "1 2 3 4 5"));
+    CHECK(other.snapshot().size() == 2 && other.unresolved() == 2 && !other.items("gone.scatter", l) && other.files()[0].state == PaintedFiles::State::NoBase);
+    for (size_t i = 0; i < PaintedFiles::kUnresolved; ++i) other.add(paintOp("gone.scatter", "a", "1 2 3 4 5"));
+    CHECK(other.lost());
+    other.add(paintOp("gone.scatter", "c", ""));
+    CHECK(!other.lost() && !other.unresolved() && other.items("gone.scatter", l) && l.empty());
+    PaintedFiles wrong;
+    wrong.setBaseReader(reader);
+    wrong.add(paintOp("t.scatter", "k", "t 0000000000000000"));
+    wrong.add(paintOp("h.png", "k", "h 0000000000000000"));
+    CHECK(wrong.files().size() == 2 && wrong.files()[0].state == PaintedFiles::State::OtherBase && wrong.files()[1].state == PaintedFiles::State::OtherBase);
+    PaintedFiles empty;
+    empty.add(paintOp("new.scatter", "k", "t " + paintHash(std::vector<ScatterItem>{})));
+    empty.add(paintOp("new.scatter", "a", "1 2 3 4 5"));
+    CHECK(empty.items("new.scatter", l) && l.size() == 1);
+
+    // More strokes than were ever kept: newcomers still get in, with a short answer
+    Server server("# MealKit scene\n@format scene 5\n", "h");
+    std::string line;
+    server.receive(1, helloLine("h", "x", {}, "a"));
+    for (uint32_t i = 1; i <= 100001; ++i) server.receive(1, opLine(i, paintOp("h.png", "h", "150 " + std::to_string(i % 150) + " 7 1 1 00ff")));
+    const std::vector<Server::Out> out = server.receive(2, helloLine("h", "y", {}, "b"));
+    size_t assets = 0;
+    for (const Server::Out& o : out) assets += o.peer == 2 && o.line.rfind("asset", 0) == 0 ? 1 : 0;
+    CHECK(server.participants() == 2 && assets == 3); // one row over three tiles
+}
+
+// What the server without an editor writes
+void testSessionFiles(const fs::path& root) {
+    using namespace coedit;
+    const std::string project = str(root / "coedit project"), assets = joinPath(project, "assets"), scene = joinPath(assets, "scenes/a.scene");
+    PaintImage height{33, std::vector<uint32_t>(33 * 33, 1000)}, splat{32, std::vector<uint32_t>(32 * 32, 0x000000FFu)}, read;
+    height.samples[1] = 0xABCD;
+    splat.samples[2] = 0x11223344;
+    CHECK(decodePaintPng(encodePaintPng(height, 'h'), 'h', read) && read.size == 33 && read.samples == height.samples);
+    CHECK(decodePaintPng(encodePaintPng(splat, 's'), 's', read) && read.size == 32 && read.samples == splat.samples);
+    CHECK(!decodePaintPng("no picture", 'h', read) && encodePaintPng({}, 'h').empty());
+    CHECK(assetsFolderOf(scene) == assetsFolderOf(joinPath(assets, "x")) && pathOf(assetsFolderOf(scene)).filename() == "assets");
+    const std::string sceneText = "# MealKit scene\n@format scene 5\n";
+    const std::string layer = scatterFileText({{1, 2, 3, 0.5f, 1}, {4, 5, 6, 0, 2}});
+    CHECK(writeFile(scene, sceneText) && writeFile(joinPath(assets, "terrain/h.png"), encodePaintPng(height, 'h')) &&
+          writeFile(joinPath(assets, "terrain/s.png"), encodePaintPng(splat, 's')) && writeFile(joinPath(assets, "terrain/t.scatter"), layer));
+    const auto run = [&](const std::string& save, std::vector<std::string>& problems) {
+        auto server = std::make_unique<Server>(sceneText, "h");
+        auto files = std::make_unique<SessionFiles>(assetsFolderOf(scene), save);
+        server->painted().setBaseReader([f = files.get()](const std::string& file, char kind, PaintedFiles::Base& out) { return f->read(file, kind, out); });
+        server->receive(1, helloLine("h", "x", {}, "a"));
+        uint32_t n = 0;
+        const auto send = [&](const Op& op) { server->receive(1, opLine(++n, op)); };
+        const auto table = [&](const char* file, const char* how, const std::vector<std::string>& parts) { send({OpType::Table, 0, file, tableParts(parts), 0, how}); };
+        send(paintOp("terrain/h.png", "h", "33 32 32 1 1 ffff"));
+        send(paintOp("terrain/s.png", "s", "32 0 0 1 1 01020304"));
+        send(paintOp("terrain/t.scatter", "x", "0"));
+        send(paintOp("terrain/none.png", "h", "33 32 32 1 1 ffff"));
+        send(paintOp("terrain/evil.exe", "c", ""));
+        send({OpType::Table, 0, "tables/a.table", "@format table 1\nrow r\nhp 1\n", 0, "o"});
+        send({OpType::Table, 0, "tables/only opened.table", "@format table 1\n", 0, "o"});
+        table("tables/a.table", "s", {"r", "hp", "2"});
+        CHECK(files->save(*server, problems));
+        std::vector<std::string> again;
+        CHECK(files->save(*server, again) && again.empty()); // said once
+        return files->target();
+    };
+    std::vector<std::string> problems;
+    const std::string copy = str(root / "copy.scene"); // not in a project: beside it, the project stays as it was
+    CHECK(run(copy, problems) == copy + ".assets" && problems.size() == 2);
+    std::string text;
+    CHECK(readFile(joinPath(assets, "terrain/t.scatter"), text) && text == layer);
+    CHECK(readFile(joinPath(copy + ".assets", "terrain/t.scatter"), text) && text == scatterFileText({{4, 5, 6, 0, 2}}));
+    run(scene, problems);
+    CHECK(readFile(joinPath(assets, "terrain/h.png"), text) && decodePaintPng(text, 'h', read) && read.samples[1] == 0xABCD && read.samples.back() == 0xFFFF);
+    CHECK(readFile(joinPath(assets, "terrain/s.png"), text) && decodePaintPng(text, 's', read) && read.samples[0] == 0x01020304 && read.samples[2] == 0x11223344);
+    CHECK(readFile(joinPath(assets, "terrain/t.scatter"), text) && text == scatterFileText({{4, 5, 6, 0, 2}}));
+    CHECK(readFile(joinPath(assets, "tables/a.table"), text) && text.find("hp 2") != std::string::npos);
+    CHECK(!pathExists(joinPath(assets, "tables/only opened.table")) && !pathExists(joinPath(assets, "terrain/evil.exe")) && !pathExists(joinPath(assets, "terrain/none.png")));
 }
 
 void testCoeditElems() {
@@ -768,6 +944,24 @@ void testCoeditHost() {
     CHECK(guest.open() && server.participants() == 1);
     guest.send(byeLine());
     CHECK(until([&] { return server.participants() == 0; }));
+
+    // Wrong tokens one after another: the last one is told, then this address is closed without an answer, the right token too
+    host.close();
+    CHECK(host.listen(0, error));
+    const auto answerTo = [&](const std::string& withToken) {
+        net::Connection c;
+        std::vector<std::string> lines;
+        CHECK(c.connect("127.0.0.1", host.port(), 1000, error));
+        c.send(helloLine("h", "B", withToken, "cb"));
+        CHECK(until([&] {
+            for (std::string& line : c.poll()) lines.push_back(std::move(line));
+            return !lines.empty() || !c.open();
+        }));
+        return lines.empty() ? std::string() : lines[0];
+    };
+    for (int i = 1; i < net::Host::kWrongTokens; ++i) CHECK(answerTo("0") == "reject\twrong room token");
+    CHECK(answerTo("0").find("wait a minute") != std::string::npos);
+    CHECK(answerTo(token).empty() && server.participants() == 0);
 }
 
 // Lines that arrive while a line is being sent are not lost
@@ -950,6 +1144,8 @@ int main() {
     testCoeditSession();
     testCoeditElems();
     testCoeditAssets();
+    testCoeditPaint();
+    testSessionFiles(root);
     testCoeditTables();
     testCoeditResume();
     testCoeditNet();

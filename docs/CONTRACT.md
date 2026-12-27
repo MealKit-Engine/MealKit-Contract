@@ -13,7 +13,7 @@ Changing the contract means changing this page, the code and the tests in one co
 | [Tool manifest](#tool-manifest) | `@format tool <N>` | `mkcontract/Tool.h` |
 | [Live connection](#live-connection) | `live::kProtocol` | `mkcontract/Live.h`, `Client.h`, `Json.h` |
 | [Module list](#module-list) | none yet (new columns are appended) | `mkcontract/Modules.h` |
-| [Co-edit ops](#co-edit-ops), [Co-edit session](#co-edit-session) | session `kProtocol` (currently 2, separate from `live::kProtocol`) | `mkcontract/Coedit.h`, `CoeditSession.h`, `CoeditNet.h`, `tools/CoeditServer.cpp` |
+| [Co-edit ops](#co-edit-ops), [Co-edit session](#co-edit-session) | session `kProtocol` (currently 2, separate from `live::kProtocol`) | `mkcontract/Coedit.h`, `CoeditSession.h`, `CoeditPaint.h`, `CoeditNet.h`, `tools/CoeditServer.cpp` |
 | [Object kinds](#object-kinds) | `@format object-kinds <N>` | none (the engine writes it, MkRender reads it) |
 | [Composition systems](#composition-systems) | `@format systems <N>` | none (the engine writes it, MkRender reads it) |
 
@@ -98,6 +98,8 @@ opens .events .wav
 | `opens` | no | file extensions the tool opens, space-separated |
 | `summary` | no | one line hosts show under the name (MkManager's Tools page) |
 | `icon` | no | one keyword hosts pick a picture for (`audio`, `ui`, `render`, ...), like [module icons](#module-icons) |
+| `kind` | no | `app` (when missing): a program with a window, which hosts open. `mcp`: an MCP server that an AI client starts, so hosts leave it out of their Open menus (`findTools` returns it only with `all`). A kind the reader doesn't know is not opened either |
+| `runtime` | no | the program that runs `exe`, looked for in `PATH` (`node`): the command is `<runtime> "<exe>" --project "<project folder>"` |
 
 Unknown keys are reported and ignored.
 
@@ -343,7 +345,7 @@ A scene edit as one line of text, and the rules that apply it to the text of a s
 | `delete` | `delete  <id>` | removes an entity (that has no children) |
 | `move` | `move  <id>  <before>` | the entity to the place in front of `<before>`, 0 = last (the order is the hierarchy order of the file) |
 | `elem` | `elem  <id>  <key>  <how>  <index>  <value>` | one element of a list in a `field` line (tile cells, path points), so two editors changing different elements keep both. `<how>` is two characters: `s` set, `i` insert before, `d` delete, then the character the list is divided by (`" "` for cells, `";"` for points). `<index>` counts from 0; set and delete need `index < size`, insert `index <= size`; otherwise the op is dropped. The inverse of a set is a set of the old element; of an insert a delete; of a delete an insert |
-| `asset` | `asset  <file>  <how>  <value>` | painted file data that is not in the scene text (brushes): `<file>` is the path as the scene field has it (`heightmap`, `splatmap`, `file`). `<how>`: `h` / `s` a rectangle of heightmap / splat samples (`"<size> <x0> <z0> <w> <h> <hex>"`, 4 / 8 hex digits per sample, so every editor writes the same values; the later op wins where two overlap), scatter `a` add (`"x y z yaw scale;..."`), `e` erase in a circle (`"cx cz radius"`), `c` clear, `r` put back at indices (`"idx x y z yaw scale;..."`), `x` remove at indices, `t` cut the last n, `k` check (`"<h|s|t> <hash>"`: the sender's hash of the file as it was before its first stroke; an editor whose file was different tells its user; it changes no data). What an undo sends is again one of these (an erase is undone by `r`, an add by `t`). The session server keeps every `asset` op of the session and hands them to a newcomer after its welcome; the editors must start from the same files (the size is checked when a stroke is applied, the content by the `k` hash) |
+| `asset` | `asset  <file>  <how>  <value>` | painted file data that is not in the scene text (brushes): `<file>` is the path as the scene field has it (`heightmap`, `splatmap`, `file`). `<how>`: `h` / `s` a rectangle of heightmap / splat samples (`"<size> <x0> <z0> <w> <h> <hex>"`, 4 / 8 hex digits per sample, so every editor writes the same values; the later op wins where two overlap), scatter `a` add (`"x y z yaw scale;..."`), `e` erase in a circle (`"cx cz radius"`), `c` clear, `r` put back at indices (`"idx x y z yaw scale;..."`), `x` remove at indices, `t` cut the last n, `k` check (`"<h|s|t> <hash>"`: the sender's hash of the file as it was before its first stroke; an editor whose file was different tells its user; it changes no data). What an undo sends is again one of these (an erase is undone by `r`, an add by `t`). The session server hands a newcomer the painted files as they are after its welcome ("Painted files of a session"); the editors must start from the same files (the size is checked when a stroke is applied, the content by the `k` hash) |
 | `table` | `table  <file>  <how>  <value>` | a table or tuning file (`assets/tables/*.table`, `game.tuning`): `<file>` is its asset path. The value is parts (each escaped, joined by a tab): `o` open `[file text]` (the first editor to open a file makes it on the server, a later `o` is dropped and that editor takes the server's text), `r` replace `[file text]`, `s` set `[row, path, text]` (a path that isn't there goes last), `u` unset `[row, path]`, `i` insert a row `[row, before row, "path value" lines]` (before "" or not there = last), `d` delete `[row]`, `m` move `[row, before row]`. Row `""` is the lines outside any row (a tuning file). Rules (`TableDoc::apply`): a row, line or place that isn't there, a row id that exists or isn't letters/digits/`_-.`, and a path or text with a space or newline are dropped. The values are text; what they mean is the editor's business |
 
 Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Lines starting with `#` and empty lines are skipped.
@@ -379,7 +381,7 @@ Messages are one line each, parts separated by a tab, text parts written with `e
 | `welcome <peer> <seq> <idStart> <idCount> <peers> <scene text>` | joined; the scene has every op up to `seq` |
 | `resumed <peer> <seq> <peers>` | the answer to a `hello` with `lastSeq`: the op lines after `lastSeq` follow. The editor sends its unconfirmed ops again; the server ignores those it has (`cseq` counts per editor), their answers are in the replay |
 | `presence <peer> <name> <text>` | another editor's `presence`, to everybody else and to a newcomer for those already there; not numbered, not in the log. An empty name: that editor left |
-| `asset <op>` | after a `welcome`: one `asset` op of the session so far (not numbered), for each one the server has kept (at most 100000; more and newcomers are turned away until the session restarts). The headless server keeps them in memory only: the painted files are not saved by it |
+| `asset <op>` | after a `welcome`: the `asset` ops (not numbered) that bring the painted files from the start of the session to what they are now, see "Painted files of a session" |
 | `table <file> <text>` | after a `welcome`: one table or tuning file as the server has it now (made by some editor's `o`), at most 256 files. Not numbered |
 | `reject <reason>` | protocol, hash or token differs, or the log no longer reaches back to `lastSeq` (the last 20000 ops are kept) |
 | `op <seq> <peer> <cseq> <ok> <op>` | the next op in the server's order; `ok` 0: the rules dropped it (every editor drops it the same way) |
@@ -388,13 +390,20 @@ Messages are one line each, parts separated by a tab, text parts written with `e
 
 `Server` is transport-agnostic (`receive(peer, line)` returns lines for peers); `net::Listener` / `net::Connection` carry the lines over TCP on 127.0.0.1, non-blocking, polled once per frame. `peer` in `welcome` and `op` is the editor's number in the session; it stays the same over a reconnect. `net::Listener::listen(port, error, lan)` listens on 127.0.0.1 only, or on every network card when `lan` is set (then use a room token, `net::roomToken()`). An op the rules drop (`delete` of an entity that still has children, `create` with a taken id...) is still numbered, with `ok` 0.
 
-`net::Host` is the host's side of the sockets, the same for every program that hosts: a connection may send one hello of at most 64 KB within 10 seconds, one that is turned away is closed, and at most 16 wait and 64 are open at a time.
+`net::Host` is the host's side of the sockets, the same for every program that hosts: a connection may send one hello of at most 64 KB within 10 seconds, one that is turned away is closed, and at most 16 wait and 64 are open at a time. A computer (IPv4 address) that sent 5 wrong room tokens is told to wait; for 60 seconds after the last one its new connections are closed at once, the right token too.
+
+### Painted files of a session
+
+The server does not keep every brush stroke. `PaintedFiles` (`mkcontract/CoeditPaint.h`) applies each `asset` op with the editors' rules and keeps the result, so what a newcomer gets depends on the size of the files and not on the length of the session:
+
+- **Heightmaps and splat maps**: the painted samples, sent as `h` / `s` rectangles. The file itself is not needed for this. The `k` ops of the session come first, so a newcomer that starts from another file still tells its user; they are left out once the server has saved the file, because then both versions are around.
+- **Scatter layers**: `c`, then the whole layer in `a` ops. The strokes only make sense on the layer they were made on, so the host gives the server a base reader (`Server::painted().setBaseReader`), asked at the first op on a file. Without the file, or when its hash is not the one in the first `k` op, the strokes are kept one by one until the layer is cleared; after 100000 of those newcomers are turned away until the session restarts.
 
 The `<file>` of an `asset` or `table` op is a path inside `assets/`: relative, with no `..` part and no `:`. The server answers any other with `ok` 0, and a joiner never takes one as accepted.
 
 ### Server without an editor
 
-`mkcoedit_server <scene file> [--port N] [--lan] [--token T] [--save <file>] [--save-every <seconds>]` (built with the library's tests) runs the same `Server` without an editor window. The first editor's version and object kinds are the ones every other editor must have. The scene is saved to `--save` every few seconds when it changed, and at Ctrl+C. Editors come and go; the session goes on until the server is stopped.
+`mkcoedit_server <scene file> [--port N] [--lan] [--token T] [--assets <folder>] [--save <file>] [--save-every <seconds>]` (built with the library's tests) runs the same `Server` without an editor window. The first editor's version and object kinds are the ones every other editor must have. The scene is saved to `--save` every few seconds when it changed, and at Ctrl+C. With it go the painted files and the tables that changed: into the `assets` folder that `--save` is in, or into `<--save file>.assets` when it is in none, so a copy of the scene doesn't touch the project. `--assets` is where the painted files are read from (default: the `assets` folder the scene is in). A painted file the server doesn't have, or has another version of, is not saved and the server says so on stderr; an editor has to save it. Scatter layers are written only to `.scatter` files and tables only to `.table` and `.tuning` files, because guests name the files. Editors come and go; the session goes on until the server is stopped.
 
 ## Module list
 
