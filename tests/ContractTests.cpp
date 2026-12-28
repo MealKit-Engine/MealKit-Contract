@@ -332,6 +332,17 @@ void testCoedit() {
     Doc fresh = doc; // the same state through a text that has no hdri
     CHECK(fresh.apply({OpType::Set, 0, "hdri", "c.hdr"}) && fresh.text().find("hdri c.hdr\nhdriIntensity 1\nhdriRotation 0\npost") != std::string::npos);
 
+    // Scene format 6: a layer, the link to a prefab and its overrides stand between folder and position; an override line is only its name
+    Doc p = doc;
+    CHECK(p.apply({OpType::Set, 2, "override position", {}}) && p.apply({OpType::Set, 2, "prefab", "2 1 prefabs/my crate.prefab"}) && p.apply({OpType::Set, 2, "layer", "Set dressing"}));
+    CHECK(p.apply({OpType::Set, 2, "override field:mass", {}}));
+    CHECK(p.entityText(2).find("folder Props\nlayer Set dressing\nprefab 2 1 prefabs/my crate.prefab\noverride position\noverride field:mass\nposition ") != std::string::npos);
+    CHECK(!p.apply({OpType::Set, 2, "override", {}}) && !p.apply({OpType::Set, 2, "override a b", {}}));
+    Doc p2;
+    CHECK(p2.parse(p.text(), error) && p2.text() == p.text() && p2.hasLine(2, "override field:mass"));
+    for (const char* key : {"override position", "override field:mass", "prefab", "layer"}) CHECK(p.apply({OpType::Unset, 2, key, {}}));
+    CHECK(p.text() == doc.text());
+
     // Create, Delete (children go to the top level), Move
     Doc c = doc;
     CHECK(c.apply({OpType::Create, 3, {}, "entity\nid 3\nname New\nkind solid\nparent 99\nposition 0 0 0\nrotation 0 0 0 1\nscale 1 1 1\ncolor FFFFFFFF\nflags 0\nend\n", 2}));
