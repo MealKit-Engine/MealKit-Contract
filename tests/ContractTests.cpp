@@ -13,6 +13,7 @@
 #include "mkcontract/Text.h"
 #include "mkcontract/Tool.h"
 #include "mkcontract/User.h"
+#include "mkcontract/Write.h"
 
 #include <cctype>
 #include <chrono>
@@ -1139,6 +1140,110 @@ void testProjects(const fs::path& root) {
     CHECK(knownProjects(1).size() == 1);
 }
 
+void testLineDiff() {
+    CHECK(lineDiff("a\nb\n", "a\nb\n").empty());
+    CHECK(lineDiff("a\nb\nc\nd\ne\nf\n", "a\nb\nc\nX\ne\nf\n", 1) == "@@ -3,3 +3,3 @@\n c\n-d\n+X\n e\n");
+    CHECK(lineDiff("", "a\nb\n") == "@@ -0,0 +1,2 @@\n+a\n+b\n");
+    CHECK(lineDiff("a\nb\n", "") == "@@ -1,2 +0,0 @@\n-a\n-b\n");
+    CHECK(lineDiff("1\n2\n3\n4\n5\n6\n7\n", "0\n1\n2\n3\n4\n5\n6\n", 1) == "@@ -1,1 +1,2 @@\n+0\n 1\n@@ -6,2 +7,1 @@\n 6\n-7\n");
+    CHECK(lineDiff("a", "a\n")[0] == '\\');
+    // Applied to the old lines, a difference of everything gives the new ones
+    std::mt19937 random(7);
+    for (int round = 0; round < 300; ++round) {
+        const auto text = [&] {
+            std::string out;
+            for (unsigned n = random() % 14; n > 0; --n) (out += static_cast<char>('a' + random() % 4)) += '\n';
+            return out;
+        };
+        const std::string a = text(), b = text();
+        std::string wasA, wasB;
+        const std::string diff = lineDiff(a, b, 100);
+        for (size_t at = 0; at < diff.size(); at = diff.find('\n', at) + 1) {
+            const std::string line = diff.substr(at, diff.find('\n', at) + 1 - at);
+            if (line[0] == '@') continue;
+            if (line[0] != '+') wasA += line.substr(1);
+            if (line[0] != '-') wasB += line.substr(1);
+        }
+        CHECK(a == b ? diff.empty() : wasA == a && wasB == b);
+    }
+}
+
+void testWrite(const fs::path& root) {
+    const fs::path project = root / "write" / "game";
+    const std::string file = str(project / "assets" / "things" / "one.thing"), from = str(root / "write" / "new.txt"), base = str(root / "write" / "base.txt");
+    CHECK(writeFile(str(project / "mealkit.project"), "name One\n") && writeFile(file, "\xEF\xBB\xBF" "a\r\nbad old\r\n"));
+    int checked = 0;
+    const WriteRules rules{{".thing"}, [&](const std::string& text) {
+        ++checked;
+        CHECK(text.find('\r') == std::string::npos && text[0] != '\xEF');
+        std::vector<Finding> out;
+        int line = 0;
+        for (const std::string& l : splitLines(text)) {
+            ++line;
+            if (l.rfind("bad", 0) == 0 || l == "hm") out.push_back({l != "hm", line, l});
+        }
+        return out;
+    }};
+    const auto now = [&] {
+        std::string text;
+        return readFile(file, text) ? text : std::string("(none)");
+    };
+    WriteJob job;
+    std::vector<std::string> args = {"tool", "--write", "things/one.thing", "--from", from, "--dry-run"};
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(a.data());
+    for (int i = 1; i < static_cast<int>(argv.size()); ++i) CHECK(job.take(i, static_cast<int>(argv.size()), argv.data()));
+    CHECK(job.asked() && !job.undo && job.dryRun && job.from == from && job.file == "things/one.thing");
+    CHECK(runWrite(job, rules) == 1); // no project
+    job.project = str(project);
+    const std::string first = now();
+
+    CHECK(writeFile(from, "a\nhm\nbad old\n") && runWrite(job, rules) == 0 && now() == first && !pathExists(str(project / "build"))); // a preview writes nothing
+    job.dryRun = false;
+    CHECK(writeFile(from, "a\nbad old\nbad new\n") && runWrite(job, rules) == 1 && now() == first);
+    CHECK(writeFile(from, "bad old\nbad old\n") && runWrite(job, rules) == 1 && now() == first); // a second one of the same
+    CHECK(writeFile(from, std::string("a\0b\n", 4)) && runWrite(job, rules) == 1);
+    CHECK(writeFile(from, "a \xC3\n") && runWrite(job, rules) == 1 && writeFile(from, "a \xE2\x82") && runWrite(job, rules) == 1);
+
+    CHECK(writeFile(from, "a\nhm \xED\x95\x9C\nbad old\n") && writeFile(base, "a\nother\n"));
+    job.base = base;
+    CHECK(runWrite(job, rules) == 1 && now() == first); // made from another text
+    CHECK(writeFile(base, "a\nbad old\n") && runWrite(job, rules) == 0);
+    const std::string second = "a\r\nhm \xED\x95\x9C\r\nbad old\r\n"; // the file keeps its line ends
+    CHECK(now() == second);
+    job.base.clear();
+    checked = 0;
+    CHECK(runWrite(job, rules) == 0 && checked == 0 && now() == second); // the same again
+    CHECK(writeFile(from, "b\n") && runWrite(job, rules) == 0 && now() == "b\r\n");
+
+    WriteJob undo;
+    undo.project = job.project, undo.file = job.file, undo.undo = undo.dryRun = true;
+    CHECK(runWrite(undo, rules) == 0 && now() == "b\r\n");
+    undo.dryRun = false;
+    CHECK(runWrite(undo, rules) == 0 && now() == second);
+    CHECK(writeFile(file, "mine\n") && runWrite(undo, rules) == 1 && now() == "mine\n"); // edited since
+    CHECK(writeFile(file, second) && runWrite(undo, rules) == 0 && now() == first);
+    CHECK(runWrite(undo, rules) == 1);
+
+    job.file = undo.file = "things/new/two.thing";
+    const std::string made = str(project / "assets" / "things" / "new" / "two.thing");
+    CHECK(runWrite(job, rules) == 0 && pathExists(made) && runWrite(undo, rules) == 0 && !pathExists(made)); // undo of a new file
+    for (int i = 0; i < 25; ++i) CHECK(writeFile(from, std::to_string(i) + "\n") && runWrite(job, rules) == 0);
+    int undone = 0;
+    while (undone < 30 && runWrite(undo, rules) == 0) ++undone;
+    CHECK(undone == 20 && pathExists(made));
+
+    for (const char* bad : {"../one.thing", "things/../../one.thing", "/one.thing", "C:/one.thing", "things\\one.thing", "things//one.thing", "things/one.txt", ".thing", "things/"}) {
+        job.file = bad;
+        CHECK(runWrite(job, rules) == 1);
+    }
+#if !defined(_WIN32)
+    fs::create_directory_symlink(root, project / "assets" / "out");
+    job.file = "out/one.thing";
+    CHECK(runWrite(job, rules) == 1 && !pathExists(str(root / "one.thing")));
+#endif
+}
+
 int main() {
     const fs::path root = fs::current_path() / "contract_test_files";
     std::error_code ec;
@@ -1164,6 +1269,8 @@ int main() {
     testCoeditNet();
     testCoeditNetBothWays();
     testCoeditHost();
+    testLineDiff();
+    testWrite(root);
 
     fs::remove_all(root, ec);
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);
