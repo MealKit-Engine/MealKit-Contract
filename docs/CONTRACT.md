@@ -335,12 +335,12 @@ their keys describe the system's settings, as under [Object kinds](#object-kinds
 
 ## Co-edit ops
 
-A scene edit as one line of text, and the rules that apply it to the text of a scene (`mkcontract/Coedit.h`, namespace `mkcontract::coedit`; scene "format 5"). The ops say what the result is ("this line is now that value"), not what the user did, so the same ops in the same order give the same scene text in every tool. The editor records them as it edits (its undo is built from them); a session sends them through an ordering server (see "Co-edit session").
+A scene edit as one line of text, and the rules that apply it to the text of a scene (`mkcontract/Coedit.h`, namespace `mkcontract::coedit`; scene "format 6"; a file of format 5 is one without the `layer`, `prefab` and `override` lines). The ops say what the result is ("this line is now that value"), not what the user did, so the same ops in the same order give the same scene text in every tool. The editor records them as it edits (its undo is built from them); a session sends them through an ordering server (see "Co-edit session").
 
 | op | line (tab separated) | meaning |
 |---|---|---|
-| `set` | `set  <id or env>  <key>  <value>  [<before>]` | one line of an entity, or of the scene header (`env`). Keys: `name kind parent folder position rotation scale model color flags`, `field <path>`; header: `sun sunColor sky groundColor fog hdri hdriIntensity hdriRotation`, `post <name>`. The value is the text after the key. A `field` line that isn't there yet goes last; with `<before>` N (>= 1) it goes in front of the N-th field line (what an undo of an `unset` sends) |
-| `unset` | `unset  <id or env>  <key>` | removes a line that may be absent: `parent folder model`, a `field`, `hdri` |
+| `set` | `set  <id or env>  <key>  <value>  [<before>]` | one line of an entity, or of the scene header (`env`). Keys: `name kind parent folder layer prefab position rotation scale model color flags`, `override <name>` (no value), `field <path>`; header: `sun sunColor sky groundColor fog hdri hdriIntensity hdriRotation`, `post <name>`. The value is the text after the key. A `field` line that isn't there yet goes last; with `<before>` N (>= 1) it goes in front of the N-th field line (what an undo of an `unset` sends) |
+| `unset` | `unset  <id or env>  <key>` | removes a line that may be absent: `parent folder layer prefab model`, an `override`, a `field`, `hdri` |
 | `create` | `create  <id>  <before>  <block>` | a whole entity (`entity ... end`); it comes in front of entity `<before>`, 0 = last |
 | `delete` | `delete  <id>` | removes an entity (that has no children) |
 | `move` | `move  <id>  <before>` | the entity to the place in front of `<before>`, 0 = last (the order is the hierarchy order of the file) |
@@ -350,7 +350,7 @@ A scene edit as one line of text, and the rules that apply it to the text of a s
 
 Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Lines starting with `#` and empty lines are skipped.
 
-`Doc` holds a scene as lines and writes it back byte for byte as the tools' scene writers do (key order `id name kind parent folder position rotation scale model color flags`, then `field` lines in their order). `Doc::apply(op)` returns false when a rule drops the op; the rules are part of the contract, so every copy converges:
+`Doc` holds a scene as lines and writes it back byte for byte as the tools' scene writers do (key order `id name kind parent folder layer prefab`, `override` lines, `position rotation scale model color flags`, then `field` lines in their order). `Doc::apply(op)` returns false when a rule drops the op; the rules are part of the contract, so every copy converges:
 
 - an op on an entity that isn't there is dropped; an entity's `id` never changes; a line every entity has (`name position ...`) can't be unset;
 - `set parent` to an entity that isn't there, or to the entity itself or one of its descendants, is dropped; `set parent 0` is `unset parent`;
@@ -358,6 +358,12 @@ Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Line
 - `delete` of an entity that still has children is dropped: the editor first moves them (`unset parent`) or deletes them, children first, so every op can be undone by one op;
 - `move` in front of an entity that isn't there is dropped.
 - `hdriIntensity` (default 1) and `hdriRotation` (default 0) always have a value and can't be unset, but the file has them only while `hdri` is there: a document without `hdri` keeps their last values and doesn't write them.
+
+Lines only the scene editor uses (the engine keeps them and plays the scene the same without them):
+
+- `layer <name>`: the layer the object is in; an object without the line is in its parent's layer.
+- `prefab <instance> <item> <file>`: the object was placed from a prefab. `<file>` is its asset path, `<item>` the object's id in that file, `<instance>` a number the objects placed together share (the id one of them got). Everything the object has is still in its own lines.
+- `override <name>`: this value was changed on the object, so a new version of the prefab leaves it alone. `<name>` is a key of the entity (`position`, `color`...) or `field:<path>`; `removed:<item>` says that this object of the prefab was deleted from the instance.
 
 An op's inverse (what undo sends): `set` back to the old value, or `unset` if the line wasn't there; `create` of an entity is `delete`; `delete` is a `create` of the entity's text in front of `Doc::nextId(id)`; `move` back in front of the old next entity.
 
