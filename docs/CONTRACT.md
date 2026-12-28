@@ -14,6 +14,7 @@ Changing the contract means changing this page, the code and the tests in one co
 | [Live connection](#live-connection) | `live::kProtocol` | `mkcontract/Live.h`, `Client.h`, `Json.h` |
 | [Module list](#module-list) | none yet (new columns are appended) | `mkcontract/Modules.h` |
 | [Co-edit ops](#co-edit-ops), [Co-edit session](#co-edit-session) | session `kProtocol` (currently 2, separate from `live::kProtocol`) | `mkcontract/Coedit.h`, `CoeditSession.h`, `CoeditPaint.h`, `CoeditNet.h`, `tools/CoeditServer.cpp` |
+| [Writing asset files](#writing-asset-files) | none | `mkcontract/Write.h` |
 | [Object kinds](#object-kinds) | `@format object-kinds <N>` | none (the engine writes it, MkRender reads it) |
 | [Composition systems](#composition-systems) | `@format systems <N>` | none (the engine writes it, MkRender reads it) |
 
@@ -34,6 +35,31 @@ Every MealKit text format (engine, editor and tool formats alike):
 - **List files** hold one item per line (no comments, no format line).
 
 Key names never start with `@`, so the format line can't collide with a key. Line-based files with a fixed key order merge in git.
+
+## Writing asset files
+
+A tool changes one text file of its own kinds for a script or an AI agent (MealKit-MCP) through the same command line in every tool:
+
+```
+<tool> --write <file under assets> --from <text file> --project <folder> [--base <text file>] [--dry-run]
+<tool> --undo-write <file under assets> --project <folder> [--dry-run]
+```
+
+| Tool | Files |
+|---|---|
+| MkRender | `.scene`, `.prefab` |
+| MkUI | `.ui` |
+| MkFx | `.fx` |
+| MkAudio | `sounds.events` |
+| MkEditor | `.table` (checked with the game code built for the editor; without a build only the lines are) |
+
+- `--from` holds the whole new text. The tool reads it as the game would: an **error** the file didn't have before stops the change, a warning is only said.
+- `--base` holds the text the change was made from. When the file in the project says something else by now, nothing is written.
+- `--dry-run` checks and shows the difference, and writes nothing.
+- A file that isn't there is made. The path uses `/`, stays inside `assets` (links too) and has an ending the tool writes. Line ends stay as the file has them.
+- Every write is kept in `<project>/build/undo-write/<file>/` (the last 20 of a file). `--undo-write` takes the newest one back, as long as the file is still what that
+  write made of it; a file the write made is removed.
+- It prints `WRITE ok|preview|same|FAIL <file>...`, then `  error|warning [line N]: ...` lines, then the difference (`@@`, ` `, `-`, `+` lines). Exit code 1 on `FAIL`.
 
 ## User folder
 
@@ -96,6 +122,7 @@ opens .events .wav
 | `protocol` | yes | the [live connection](#live-connection) version the tool speaks. Hosts warn and don't open a tool whose version differs from theirs |
 | `version` | no | the tool's own version, shown only |
 | `opens` | no | file extensions the tool opens, space-separated |
+| `writes` | no | endings of the files the tool changes with [`--write`](#writing-asset-files), space-separated. A caller asks this first: a tool without it would open its window |
 | `summary` | no | one line hosts show under the name (MkManager's Tools page) |
 | `icon` | no | one keyword hosts pick a picture for (`audio`, `ui`, `render`, ...), like [module icons](#module-icons) |
 | `kind` | no | `app` (when missing): a program with a window, which hosts open. `mcp`: an MCP server that an AI client starts, so hosts leave it out of their Open menus (`findTools` returns it only with `all`). A kind the reader doesn't know is not opened either |

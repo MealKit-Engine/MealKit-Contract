@@ -17,6 +17,7 @@ They share files and a local HTTP connection only, so each one ships on its own 
 | `mkcontract/Live.h`, `Json.h` | live connection info files (`build/live/<kind>-<pid>.json`), `live::kProtocol`, small JSON |
 | `mkcontract/Client.h` | live connection client (separate target `mkcontract_client`, sockets) |
 | `mkcontract/Modules.h` | the `module.ps1 search -Tsv` lines |
+| `mkcontract/Write.h` | `--write` and `--undo-write` of the tools: a text file of assets changed after the tool's check, with a preview and undo |
 | `mkcontract/Coedit.h`, `CoeditSession.h` | co-edit ops on scene text and the ordering server's session (`CoeditSession.h` has its own `kProtocol` 2) |
 | `mkcontract/CoeditPaint.h` | what the brush strokes of a session made of the heightmaps, splat maps and scatter layers |
 | `mkcontract/CoeditNet.h` | co-edit TCP transport (in `mkcontract_client`); `tools/CoeditServer.cpp` builds `mkcoedit_server`, a session without an editor that saves the scene, the painted files and the tables |
