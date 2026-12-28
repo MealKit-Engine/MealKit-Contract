@@ -15,6 +15,7 @@ Changing the contract means changing this page, the code and the tests in one co
 | [Module list](#module-list) | none yet (new columns are appended) | `mkcontract/Modules.h` |
 | [Co-edit ops](#co-edit-ops), [Co-edit session](#co-edit-session) | session `kProtocol` (currently 2, separate from `live::kProtocol`) | `mkcontract/Coedit.h`, `CoeditSession.h`, `CoeditPaint.h`, `CoeditNet.h`, `tools/CoeditServer.cpp` |
 | [Writing asset files](#writing-asset-files) | none | `mkcontract/Write.h` |
+| [Asset references](#asset-references) | none | `mkcontract/References.h` |
 | [Object kinds](#object-kinds) | `@format object-kinds <N>` | none (the engine writes it, MkRender reads it) |
 | [Composition systems](#composition-systems) | `@format systems <N>` | none (the engine writes it, MkRender reads it) |
 
@@ -60,6 +61,51 @@ A tool changes one text file of its own kinds for a script or an AI agent (MealK
 - Every write is kept in `<project>/build/undo-write/<file>/` (the last 20 of a file). `--undo-write` takes the newest one back, as long as the file is still what that
   write made of it; a file the write made is removed.
 - It prints `WRITE ok|preview|same|FAIL <file>...`, then `  error|warning [line N]: ...` lines, then the difference (`@@`, ` `, `-`, `+` lines). Exit code 1 on `FAIL`.
+
+## Asset references
+
+Files name an asset by its path under `assets` (`models/tree.glb`), one of a source module as `modules/<module>/ui/x.ui`. Every tool finds these places and renames an
+asset in all of them through the same call and command line:
+
+```
+<tool> --uses <asset> --project <folder>
+<tool> --rename-asset <asset> --to <new path> --project <folder> [--dry-run] [--anyway]
+<tool> --undo-rename --project <folder> [--dry-run]
+```
+
+MkRender, MkUI, MkFx, MkAudio and MkEditor have it, all for assets of any kind (manifest: `references 1`). The asset may be a folder.
+
+**Where it looks**: every text file below `assets`, whatever its format; `mealkit.project`; and in the rest of the project code, shaders, `.scenario`, `.values`, `.md`, `.txt`
+and scripts. Not in `build`, `export`, `third_party` and folders that start with a dot. In exported models (`.glb`) it reads the names of files and surface shaders.
+
+| Kind of use | What | A rename |
+|---|---|---|
+| path | the whole path, between characters that can't be part of one. `assets/` or `../` may stand before it, `\` counts as `/` | changes it |
+| name | the short name of the asset, only where nothing else can be meant (table below) | changes it |
+| comment | its path in a comment or a `.md` file | changes it, but it isn't counted as a use |
+| maybe | the same word in quotes in code, or as a value in a table, tuning, scene or prefab; in code also the start of a path that is put together there | leaves it and lists it |
+
+| Asset | Its short name is read in |
+|---|---|
+| `effects/<name>.fx` | `effect` in `.feedback`, `base` in `.fx`, a field called `effect` or `...Effect` in tables, tuning, scenes and prefabs |
+| `cutscenes/<name>.cutscene` | a field called `cutscene` or `...Cutscene` in the same files |
+| `fonts/<name>.ttf`, `.otf`, `.ttc` | `font` in `.ui` |
+| `shaders/<name>.particle.hlsl` | `shader` in `.fx` |
+| `shaders/<name>.surface.hlsl` | `mealkit_surface` in models |
+| `strings/<name>.txt` | `language` in `mealkit.project` |
+
+Names relative to their own file are followed too: `uri` in `.gltf`, and `#include "x.hlsl"` in the project's shaders. They are written anew when either of the two files moves.
+
+**What moves together**: the files of a folder; a voice in every language (events name `voices/guard/hurt.wav`, the files are `voices/<language>/guard/hurt.wav`; both can be given);
+a surface shader and the material graph it is made from; the files of a screen in `art/ui`.
+
+- A use that can't be changed (an exported model, a file of an installed module) **stops the rename**, and is listed. `--anyway` renames and leaves it.
+- The new path keeps the ending, and stays in the folder of its kind when the game finds the asset by its short name. What the engine opens by a fixed name (files directly in
+  `assets`, `ui/theme.ui`, `tables/ik.table`, ...) and the folders of the kinds (`models`) keep their names. Files of modules are changed in the module's own repository.
+- All or nothing: when a file can't be written, everything is put back. The last 20 renames are kept in `<project>/build/undo-rename/`; `--undo-rename` takes the newest one back,
+  as long as the files it changed are still what it made of them. Editors with unsaved work save it before a rename, and read their files again after it.
+- It prints `USES ok|FAIL`, `RENAME ok|preview|FAIL` or `UNDO ok|preview|FAIL`, then `  <file>:<line>: <the line>` for each use, with `comment` or `maybe` before the file where that is
+  what it is, and the ones to change by hand below a `by hand, <why>:` line. Exit code 1 on `FAIL`.
 
 ## User folder
 
@@ -123,6 +169,7 @@ opens .events .wav
 | `version` | no | the tool's own version, shown only |
 | `opens` | no | file extensions the tool opens, space-separated |
 | `writes` | no | endings of the files the tool changes with [`--write`](#writing-asset-files), space-separated. A caller asks this first: a tool without it would open its window |
+| `references` | no | `1`: the tool takes [`--uses`, `--rename-asset` and `--undo-rename`](#asset-references). A caller asks this first, as with `writes` |
 | `summary` | no | one line hosts show under the name (MkManager's Tools page) |
 | `icon` | no | one keyword hosts pick a picture for (`audio`, `ui`, `render`, ...), like [module icons](#module-icons) |
 | `kind` | no | `app` (when missing): a program with a window, which hosts open. `mcp`: an MCP server that an AI client starts, so hosts leave it out of their Open menus (`findTools` returns it only with `all`). A kind the reader doesn't know is not opened either |

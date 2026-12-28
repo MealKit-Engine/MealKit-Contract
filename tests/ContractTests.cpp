@@ -10,11 +10,13 @@
 #include "mkcontract/Live.h"
 #include "mkcontract/Modules.h"
 #include "mkcontract/Project.h"
+#include "mkcontract/References.h"
 #include "mkcontract/Text.h"
 #include "mkcontract/Tool.h"
 #include "mkcontract/User.h"
 #include "mkcontract/Write.h"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <map>
@@ -1092,6 +1094,185 @@ void testCoeditNet() {
     CHECK(spin([&] { return server.participants() == 1; }));
 }
 
+bool startsWithText(const std::string& text, const std::string& start) { return text.compare(0, start.size(), start) == 0; }
+
+void testReferences(const fs::path& root) {
+    const fs::path project = root / "references" / "game";
+    const std::string folder = str(project);
+    const auto put = [&](const std::string& file, const std::string& text) { CHECK(writeFile(joinPath(folder, file), text)); };
+    const auto get = [&](const std::string& file) {
+        std::string text;
+        return readFile(joinPath(folder, file), text) ? text : std::string("(none)");
+    };
+    const auto rename = [&](const std::string& from, const std::string& to, bool anyway = false) { return applyRename(planRename(folder, from, to), anyway); };
+    const auto undo = [&] { return undoRename(folder); };
+    const auto count = [&](const std::string& asset, AssetUse::Kind kind) {
+        const std::vector<AssetUse> uses = assetUses(folder, asset);
+        return std::count_if(uses.begin(), uses.end(), [&](const AssetUse& u) { return u.kind == kind; });
+    };
+    using Kind = AssetUse::Kind;
+
+    put("mealkit.project", "@format project 1\nname One\nscene scenes/a.scene\nlanguage ko\npackInclude models/props models/tree.glb\nwebChunks models/props/* sounds\n");
+    put("assets/models/tree.glb", "x");
+    put("assets/models/tree.glb.txt", "models/tree.glb.txt");
+    put("assets/models/props/crate.glb", "x");
+    put("assets/models/props/old/barrel.glb", "x");
+    const std::string scene = "\xEF\xBB\xBF# models/tree.glb stands here\r\nmodel models/tree.glb\r\nmodel models/tree.glb.old\r\nmodel xmodels/tree.glb\r\nfield model models\\props\\crate.glb\r\n"
+                              "field look.hitEffect spark\r\nfield word spark\r\nname spark\r\n";
+    put("assets/scenes/a.scene", scene);
+    put("assets/tables/things.table", "row spark\nmodel models/tree.glb\neffect spark\nother sparks\n");
+    put("assets/effects/spark.fx", "count 1\ntexture textures/dot.png\nshader rings\n");
+    put("assets/effects/fire/big.fx", "base spark\n  sound spark\n");
+    put("assets/game.feedback", "reaction Hit\n  sound spark\n  effect spark\n  decal textures/dot.png\n");
+    put("assets/shaders/rings.particle.hlsl", "#include \"noise.hlsl\"\n");
+    put("assets/shaders/noise.hlsl", "// textures/dot.png\n//@param data dot textures/dot.png\n");
+    put("assets/textures/dot.png", "x");
+    put("assets/sounds/hit one.wav", "x");
+    put("assets/sounds/a.wav", "x");
+    put("assets/sounds.events", "event spark\nclips sounds/a.wav voices/guard/hurt.wav\nclip 1 sounds/hit one.wav\n");
+    put("assets/ui/shop/item.ui", "board item 1 1\ntext t\n  font Body\nuse c ui/components/c.ui\n");
+    put("assets/ui/shop/item.big.ui", "board item 1 1\n");
+    put("assets/ui/components/c.ui", "param x\n");
+    put("assets/ui/theme.ui", "style title font Body size 3\nfont small Body\n");
+    put("assets/fonts/Body.ttf", "x");
+    put("assets/strings/ko.txt", "a = models/tree.glb\n");
+    put("view/Hud.cpp", "#include \"ui/shop/item.ui.h\"\n// ui/shop/item.ui: the shop\nopen(\"ui/shop/item.ui\"); play(\"spark\"); load(\"models/props/\" + name);\n");
+    put("tests/a.scenario", "scene ../assets/scenes/a.scene\n");
+    put("build/x.txt", "models/tree.glb\n");
+    put("NOTES.md", "See `assets/models/tree.glb`, models/tree.glb.\nmodels/tree.glb\xEB\xA5\xBC\n");
+    put("art/ui/samples/shop_item.values", "a = 1\n");
+    put("art/ui/samples/shop_item.ShopVm@ko.values", "a = 1\n");
+    put("art/ui/samples/shop_item.big.values", "a = 1\n");
+
+    // Finding
+    CHECK(count("models/tree.glb", Kind::Path) == 4 && count("models/tree.glb", Kind::Comment) == 4 && count("assets/models/tree.glb", Kind::Path) == 4);
+    CHECK(count("effects/spark.fx", Kind::Name) == 4 && count("effects/spark.fx", Kind::Maybe) == 2 && count("effects/spark.fx", Kind::Path) == 0);
+    CHECK(count("fonts/Body.ttf", Kind::Name) == 3);
+    CHECK(count("sounds/hit one.wav", Kind::Path) == 1);
+    CHECK(count("models/props", Kind::Path) == 3 && count("models/props", Kind::Maybe) == 1); // the scene, two settings; the code puts a path together
+    CHECK(count("models/gone.glb", Kind::Path) == 0);
+    for (const AssetUse& u : assetUses(folder, "models/tree.glb"))
+        if (u.file == "assets/tables/things.table") CHECK(u.line == 2 && u.text == "model models/tree.glb" && u.asset == "models/tree.glb" && u.byHand.empty());
+    CHECK((assetsNamedBy(folder, "effects/spark.fx") == std::vector<std::string>{"shaders/rings.particle.hlsl", "textures/dot.png"}));
+    CHECK((assetsNamedBy(folder, "effects/fire/big.fx") == std::vector<std::string>{"effects/spark.fx"}));
+    CHECK((assetsNamedBy(folder, "ui/shop/item.ui") == std::vector<std::string>{"fonts/Body.ttf", "ui/components/c.ui"}));
+    CHECK(assetsNamedBy(folder, "models/gone.glb").empty());
+
+    // A path, everywhere, with line ends and the BOM as they were
+    AssetRename plan = planRename(folder, "models/tree.glb", "models/nature/oak.glb");
+    CHECK(plan.error.empty() && plan.moves.size() == 1 && plan.left().empty() && plan.places() == 8 && pathExists(joinPath(folder, "assets/models/tree.glb")));
+    CHECK(applyRename(plan).empty() && get("assets/models/nature/oak.glb") == "x" && get("assets/models/tree.glb") == "(none)");
+    CHECK(startsWithText(get("assets/scenes/a.scene"), "\xEF\xBB\xBF# models/nature/oak.glb stands here\r\nmodel models/nature/oak.glb\r\nmodel models/tree.glb.old\r\nmodel xmodels/tree.glb\r\n"));
+    CHECK(get("NOTES.md") == "See `assets/models/nature/oak.glb`, models/nature/oak.glb.\nmodels/nature/oak.glb\xEB\xA5\xBC\n" && get("build/x.txt") == "models/tree.glb\n");
+    CHECK(get("assets/models/tree.glb.txt") == "models/tree.glb.txt");
+    CHECK(!applyRename(plan).empty()); // the plan is old now
+    AssetRename done;
+    CHECK(undoRename(folder, &done, true).empty() && done.from == "models/tree.glb" && done.to == "models/nature/oak.glb" && get("assets/models/tree.glb") == "(none)");
+    CHECK(undo().empty() && get("assets/scenes/a.scene") == scene && get("assets/models/tree.glb") == "x" && !pathExists(joinPath(folder, "assets/models/nature")));
+    CHECK(!undo().empty());
+
+    // Undo keeps what was written since, and a plan what was written before it
+    CHECK(rename("models/tree.glb", "models/oak.glb").empty());
+    const std::string table = get("assets/tables/things.table");
+    put("assets/tables/things.table", table + "x 1\n");
+    CHECK(!undo().empty() && get("assets/models/oak.glb") == "x");
+    put("assets/tables/things.table", table);
+    CHECK(undo().empty() && get("assets/models/tree.glb") == "x");
+    plan = planRename(folder, "models/tree.glb", "models/oak.glb");
+    put("tests/a.scenario", "scene ../assets/scenes/a.scene\n#\n"); // not in the plan
+    put("assets/tables/things.table", get("assets/tables/things.table") + "y 1\n");
+    CHECK(!applyRename(plan).empty() && get("assets/models/tree.glb") == "x");
+
+    // A short name: what may mean something else stays
+    CHECK(rename("effects/spark.fx", "effects/fire/glow.fx").empty());
+    CHECK(get("assets/effects/fire/big.fx") == "base fire/glow\n  sound spark\n" && get("assets/game.feedback") == "reaction Hit\n  sound spark\n  effect fire/glow\n  decal textures/dot.png\n");
+    CHECK(startsWithText(get("assets/tables/things.table"), "row spark\nmodel models/tree.glb\neffect fire/glow\nother sparks\n"));
+    CHECK(get("assets/scenes/a.scene").find("hitEffect fire/glow\r\nfield word spark\r\nname spark") != std::string::npos && get("view/Hud.cpp").find("play(\"spark\")") != std::string::npos);
+    CHECK(undo().empty() && get("assets/effects/spark.fx") != "(none)" && pathExists(joinPath(folder, "assets/effects/fire/big.fx")));
+    CHECK(rename("fonts/Body.ttf", "fonts/Text.ttf").empty() && get("assets/ui/theme.ui") == "style title font Text size 3\nfont small Text\n" && undo().empty());
+    CHECK(rename("shaders/rings.particle.hlsl", "shaders/circles.particle.hlsl").empty() && get("assets/effects/spark.fx").find("shader circles\n") != std::string::npos && undo().empty());
+    CHECK(rename("textures/dot.png", "textures/fx/dot.png").empty() && get("assets/shaders/noise.hlsl") == "// textures/fx/dot.png\n//@param data dot textures/fx/dot.png\n" && undo().empty());
+    CHECK(rename("shaders/noise.hlsl", "shaders/lib/noise.hlsl").empty() && get("assets/shaders/rings.particle.hlsl") == "#include \"lib/noise.hlsl\"\n" && undo().empty());
+    CHECK(rename("strings/ko.txt", "strings/ko-KR.txt").empty() && get("mealkit.project").find("language ko-KR\n") != std::string::npos && undo().empty());
+
+    // A folder, with the settings that name it
+    CHECK(rename("models/props", "models/things").empty() && get("assets/models/things/old/barrel.glb") == "x" && !pathExists(joinPath(folder, "assets/models/props")));
+    CHECK(get("mealkit.project").find("packInclude models/things models/tree.glb\nwebChunks models/things/* sounds\n") != std::string::npos);
+    CHECK(get("assets/scenes/a.scene").find("field model models/things/crate.glb\r\n") != std::string::npos && get("view/Hud.cpp").find("load(\"models/props/\"") != std::string::npos);
+    CHECK(undo().empty() && get("assets/scenes/a.scene") == scene && get("assets/models/props/old/barrel.glb") == "x");
+
+    // A screen takes its files in art/ui along, not those of a screen with a longer name
+    CHECK(rename("ui/shop/item.ui", "ui/goods.ui").empty() && get("art/ui/samples/goods.values") == "a = 1\n" && get("art/ui/samples/goods.ShopVm@ko.values") == "a = 1\n");
+    CHECK(get("art/ui/samples/shop_item.big.values") == "a = 1\n" && get("view/Hud.cpp").find("#include \"ui/shop/item.ui.h\"\n// ui/goods.ui: the shop\nopen(\"ui/goods.ui\");") == 0);
+    CHECK(undo().empty() && get("art/ui/samples/shop_item.values") == "a = 1\n");
+
+    // A voice in every language, by either name
+    put("assets/voices/en/guard/hurt.wav", "e");
+    put("assets/voices/ko/guard/hurt.wav", "k");
+    put("assets/voices/placeholders.txt", "# list\n0123456789abcdef ko/guard/hurt.wav\n");
+    for (const bool named : {true, false}) {
+        CHECK(rename(named ? "voices/guard/hurt.wav" : "voices/ko/guard/hurt.wav", named ? "voices/guard/ow.wav" : "voices/ko/guard/ow.wav").empty());
+        CHECK(get("assets/voices/en/guard/ow.wav") == "e" && get("assets/voices/ko/guard/ow.wav") == "k" && get("assets/voices/placeholders.txt") == "# list\n0123456789abcdef ko/guard/ow.wav\n");
+        CHECK(startsWithText(get("assets/sounds.events"), "event spark\nclips sounds/a.wav voices/guard/ow.wav\n") && undo().empty());
+    }
+    CHECK(count("voices/en/guard/hurt.wav", Kind::Path) == 1);
+    CHECK(!planRename(folder, "voices/en/guard/hurt.wav", "voices/ko/guard/ow.wav").error.empty());
+    CHECK(rename("voices/en", "voices/en-US").empty() && get("assets/voices/en-US/guard/hurt.wav") == "e" && get("assets/sounds.events").find("voices/guard/hurt.wav") != std::string::npos && undo().empty());
+
+    // Names relative to their file, and a shader named by models
+    put("assets/models/hut.gltf", "{\"images\":[{\"uri\":\"wood%20dark.png\"},{\"uri\":\"data:image/png;base64,xx\"}],\"buffers\":[{\"uri\" : \"hut.bin\"}],\"m\":{\"mealkit_surface\":\"lava\"}}");
+    put("assets/models/hut.bin", "x");
+    put("assets/models/wood dark.png", "x");
+    put("assets/shaders/lava.surface.hlsl", "// Generated by MkRender from lava.matgraph: edit the graph, not this file\n");
+    put("assets/shaders/lava.matgraph", "@format matgraph 1\n");
+    CHECK((assetsNamedBy(folder, "models/hut.gltf") == std::vector<std::string>{"models/hut.bin", "models/wood dark.png", "shaders/lava.surface.hlsl"}));
+    CHECK(rename("models/hut.gltf", "models/houses/hut.gltf").empty() && get("assets/models/houses/hut.gltf").find("\"../wood%20dark.png\"") != std::string::npos &&
+          get("assets/models/houses/hut.gltf").find("\"uri\" : \"../hut.bin\"") != std::string::npos && undo().empty());
+    CHECK(rename("models/hut.bin", "models/data/hut.bin").empty() && get("assets/models/hut.gltf").find("\"data/hut.bin\"") != std::string::npos && undo().empty());
+    CHECK(rename("shaders/lava.matgraph", "shaders/magma.matgraph").empty() && get("assets/models/hut.gltf").find("\"mealkit_surface\":\"magma\"") != std::string::npos);
+    CHECK(startsWithText(get("assets/shaders/magma.surface.hlsl"), "// Generated by MkRender from magma.matgraph:") && undo().empty() && get("assets/shaders/lava.matgraph") != "(none)");
+
+    // What can't be changed here stops the rename: exported models, installed modules
+    const std::string json = "{\"extras\":{\"mealkit_surface\":\"lava\"}}";
+    put("assets/models/pool.glb", std::string("glTF\2\0\0\0\0\0\0\0", 12) + static_cast<char>(json.size()) + std::string("\0\0\0JSON", 7) + json);
+    plan = planRename(folder, "shaders/lava.surface.hlsl", "shaders/magma.surface.hlsl");
+    CHECK(plan.error.empty() && plan.left().size() == 1 && plan.left()[0].file == "assets/models/pool.glb" && plan.left()[0].line == 0);
+    CHECK(!applyRename(plan).empty() && get("assets/shaders/lava.matgraph") != "(none)" && applyRename(plan, true).empty() && undo().empty());
+    put("modules/health/assets/ui/bar.ui", "image ui/shop/item.ui\nuse x modules/health/ui/part.ui\n");
+    put("modules/health/assets/ui/part.ui", "x\n");
+    CHECK(count("modules/health/ui/part.ui", Kind::Path) == 1 && planRename(folder, "ui/shop/item.ui", "ui/shop/thing.ui").left().size() == 1);
+    CHECK(!planRename(folder, "modules/health/ui/part.ui", "modules/health/ui/piece.ui").error.empty());
+
+    // Names that can't be
+    for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{
+             {"models/gone.glb", "models/x.glb"}, {"models/tree.glb", "models/tree.glb"}, {"models/tree.glb", "models/props/crate.glb"}, {"models/tree.glb", "models/tree.png"},
+             {"models/tree.glb", "../tree.glb"}, {"models/tree.glb", "models//tree.glb"}, {"models/tree.glb", "tree.glb"}, {"models/tree.glb", "models/a tree.glb"}, {"models/tree.glb", "models/a:b.glb"},
+             {"models/tree.glb", ""}, {"effects/spark.fx", "models/spark.fx"}, {"ui/theme.ui", "ui/look.ui"}, {"sounds.events", "sounds/all.events"}, {"models", "things"}, {"models/props", "models/props/more"}})
+        CHECK(!planRename(folder, from, to).error.empty());
+    CHECK(!planRename(str(root / "references"), "models/tree.glb", "models/oak.glb").error.empty()); // no project
+
+    // The command lines
+    const auto command = [&](std::vector<std::string> args) {
+        args.insert(args.begin(), "tool");
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        return runReferences(static_cast<int>(argv.size()), argv.data());
+    };
+    CHECK(command({"--project", folder, "--dry-run"}) == -1);
+    CHECK(command({"--uses", "models/tree.glb", "--project", folder}) == 0 && command({"--uses", "models/tree.glb"}) == 1);
+    CHECK(command({"--rename-asset", "models/tree.glb", "--to", "models/oak.glb", "--project", folder, "--dry-run"}) == 0 && get("assets/models/tree.glb") == "x");
+    CHECK(command({"--rename-asset", "models/tree.glb", "--project", folder}) == 1);
+    CHECK(command({"--rename-asset", "models/tree.glb", "--to", "models/oak.glb", "--project", folder}) == 0 && get("assets/models/oak.glb") == "x");
+    CHECK(command({"--undo-rename", "--project", folder, "--dry-run"}) == 0 && get("assets/models/oak.glb") == "x" && command({"--undo-rename", "--project", folder}) == 0);
+    CHECK(command({"--undo-rename", "--project", folder}) == 1);
+
+    // The last 20 are kept
+    for (int i = 0; i < 25; ++i) CHECK(rename(i % 2 ? "models/oak.glb" : "models/tree.glb", i % 2 ? "models/tree.glb" : "models/oak.glb").empty());
+    int kept = 0;
+    while (undo().empty()) ++kept;
+    CHECK(kept == 20);
+}
+
 } // namespace
 
 // Project files, the known projects of the user folder and the engine a project opens with
@@ -1271,6 +1452,7 @@ int main() {
     testCoeditHost();
     testLineDiff();
     testWrite(root);
+    testReferences(root);
 
     fs::remove_all(root, ec);
     std::printf(g_failures ? "FAILED (%d)\n" : "PASS\n", g_failures);
