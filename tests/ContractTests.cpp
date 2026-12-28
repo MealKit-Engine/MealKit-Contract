@@ -1414,6 +1414,12 @@ void testWrite(const fs::path& root) {
     while (undone < 30 && runWrite(undo, rules) == 0) ++undone;
     CHECK(undone == 20 && pathExists(made));
 
+    WriteRules tests = rules; // a tool whose files are in another folder of the project
+    tests.folder = "tests";
+    job.file = undo.file = "two.thing";
+    CHECK(writeFile(from, "a\n") && runWrite(job, tests) == 0 && pathExists(str(project / "tests" / "two.thing")) && !pathExists(str(project / "assets" / "two.thing")));
+    CHECK(runWrite(undo, tests) == 0 && !pathExists(str(project / "tests" / "two.thing")));
+
     for (const char* bad : {"../one.thing", "things/../../one.thing", "/one.thing", "C:/one.thing", "things\\one.thing", "things//one.thing", "things/one.txt", ".thing", "things/"}) {
         job.file = bad;
         CHECK(runWrite(job, rules) == 1);

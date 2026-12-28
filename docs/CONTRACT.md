@@ -53,11 +53,12 @@ A tool changes one text file of its own kinds for a script or an AI agent (MealK
 | MkFx | `.fx` |
 | MkAudio | `sounds.events` |
 | MkEditor | `.table` (checked with the game code built for the editor; without a build only the lines are) |
+| MkQA | `.scenario`: these are in the project's `tests` folder, so `<file under assets>` is one under `tests` there |
 
 - `--from` holds the whole new text. The tool reads it as the game would: an **error** the file didn't have before stops the change, a warning is only said.
 - `--base` holds the text the change was made from. When the file in the project says something else by now, nothing is written.
 - `--dry-run` checks and shows the difference, and writes nothing.
-- A file that isn't there is made. The path uses `/`, stays inside `assets` (links too) and has an ending the tool writes. Line ends stay as the file has them.
+- A file that isn't there is made. The path uses `/`, stays inside `assets` (MkQA: `tests`; links too) and has an ending the tool writes. Line ends stay as the file has them.
 - Every write is kept in `<project>/build/undo-write/<file>/` (the last 20 of a file). `--undo-write` takes the newest one back, as long as the file is still what that
   write made of it; a file the write made is removed.
 - It prints `WRITE ok|preview|same|FAIL <file>...`, then `  error|warning [line N]: ...` lines, then the difference (`@@`, ` `, `-`, `+` lines). Exit code 1 on `FAIL`.
