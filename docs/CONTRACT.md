@@ -339,7 +339,7 @@ A scene edit as one line of text, and the rules that apply it to the text of a s
 
 | op | line (tab separated) | meaning |
 |---|---|---|
-| `set` | `set  <id or env>  <key>  <value>  [<before>]` | one line of an entity, or of the scene header (`env`). Keys: `name kind parent folder layer prefab position rotation scale model color flags`, `override <name>` (no value), `field <path>`; header: `sun sunColor sky groundColor fog hdri hdriIntensity hdriRotation`, `post <name>`. The value is the text after the key. A `field` line that isn't there yet goes last; with `<before>` N (>= 1) it goes in front of the N-th field line (what an undo of an `unset` sends) |
+| `set` | `set  <id or env>  <key>  <value>  [<before>]` | one line of an entity, or of the scene header (`env`). Keys: `name kind parent folder layer prefab position rotation scale model color flags`, `override <name>` (no value), `field <path>`; header: `sun sunColor sky groundColor fog hdri hdriIntensity hdriRotation`, `post <name>`. The value is the text after the key. A `field` or `override` line that isn't there yet goes last of its kind; with `<before>` N (>= 1) it goes in front of the N-th one (what an undo of an `unset` sends) |
 | `unset` | `unset  <id or env>  <key>` | removes a line that may be absent: `parent folder layer prefab model`, an `override`, a `field`, `hdri` |
 | `create` | `create  <id>  <before>  <block>` | a whole entity (`entity ... end`); it comes in front of entity `<before>`, 0 = last |
 | `delete` | `delete  <id>` | removes an entity (that has no children) |

@@ -337,6 +337,8 @@ void testCoedit() {
     CHECK(p.apply({OpType::Set, 2, "override position", {}}) && p.apply({OpType::Set, 2, "prefab", "2 1 prefabs/my crate.prefab"}) && p.apply({OpType::Set, 2, "layer", "Set dressing"}));
     CHECK(p.apply({OpType::Set, 2, "override field:mass", {}}));
     CHECK(p.entityText(2).find("folder Props\nlayer Set dressing\nprefab 2 1 prefabs/my crate.prefab\noverride position\noverride field:mass\nposition ") != std::string::npos);
+    CHECK(p.apply({OpType::Unset, 2, "override position", {}}) && p.apply({OpType::Set, 2, "override position", {}, 1}) && p.apply({OpType::Set, 2, "override color", {}, 99})); // back in its place; too far = last
+    CHECK(p.entityText(2).find(".prefab\noverride position\noverride field:mass\noverride color\nposition ") != std::string::npos && p.apply({OpType::Unset, 2, "override color", {}}));
     CHECK(!p.apply({OpType::Set, 2, "override", {}}) && !p.apply({OpType::Set, 2, "override a b", {}}));
     Doc p2;
     CHECK(p2.parse(p.text(), error) && p2.text() == p.text() && p2.hasLine(2, "override field:mass"));
