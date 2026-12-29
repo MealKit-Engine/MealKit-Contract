@@ -8,6 +8,7 @@
 #include "mkcontract/CoeditSession.h"
 #include "mkcontract/Events.h"
 #include "mkcontract/Files.h"
+#include "mkcontract/Formats.h"
 #include "mkcontract/Json.h"
 #include "mkcontract/Live.h"
 #include "mkcontract/Modules.h"
@@ -167,7 +168,7 @@ void testTools(const fs::path& root) {
               "# MealKit tool manifest\n@format tool 1\nname Audio\nexe bin/MealKitAudio.exe\nversion 0.2.0\nprotocol 1\nopens .events .wav\n"
               "summary Game sound events\nicon audio\n");
     writeFile(str(installed / "broken" / kToolManifest), "name Broken\nexe x.exe\n"); // no protocol
-    writeFile(str(installed / "newer" / kToolManifest), "@format tool 2\nname Newer\nexe n.exe\nprotocol 1\nshape round\n");
+    writeFile(str(installed / "newer" / kToolManifest), "@format tool 2\nname Newer\nexe n.exe\nprotocol 1\nshape round\nchecks 1\n");
     // A toolPath folder that is itself a tool, with a name that's already taken: the first one (installed) wins
     writeFile(str(root / "extra" / kToolManifest), "@format tool 1\nname Audio\nexe other.exe\nprotocol 1\n");
 
@@ -180,7 +181,7 @@ void testTools(const fs::path& root) {
     CHECK(pathOf(t.exe).is_absolute() && pathOf(t.exe).filename() == "MealKitAudio.exe");
     CHECK(!readToolManifest(str(installed / "broken"), t, &error) && !error.empty());
     CHECK(!readToolManifest(str(root / "nothing"), t, &error));
-    CHECK(readToolManifest(str(installed / "newer"), t) && t.warnings.size() == 2); // newer format + unknown key
+    CHECK(readToolManifest(str(installed / "newer"), t) && t.warnings.size() == 2 && t.checks); // newer format + unknown key
 
     const std::vector<std::string> roots = toolSearchRoots();
     CHECK(roots.size() == 2);
@@ -1665,6 +1666,100 @@ void testWrite(const fs::path& root) {
 #endif
 }
 
+// --check-files, --check-file, and reading what they print
+void testChecks(const fs::path& root) {
+    const fs::path project = root / "checks" / "game";
+    CHECK(writeFile(str(project / "mealkit.project"), "@format project 1\nname One\n") && writeFile(str(project / "assets" / "b" / "one.thing"), "ok\r\nbad here\r\nhm\r\n") &&
+          writeFile(str(project / "assets" / "a.thing"), "ok\n") && writeFile(str(project / "assets" / "a.other"), "bad\n") && writeFile(str(project / "assets" / ".git" / "x.thing"), "bad\n") &&
+          writeFile(str(project / "modules" / "quest" / "assets" / "q.thing"), "bad\xFF\n"));
+    std::vector<std::string> seen;
+    WriteJob job;
+    const WriteRules rules{{".thing"}, [&](const std::string& text) {
+        seen.push_back(job.file);
+        std::vector<Finding> out;
+        int line = 0;
+        for (const std::string& l : splitLines(text)) {
+            ++line;
+            if (l == "hm" || l.rfind("bad", 0) == 0) out.push_back({l != "hm", line, l});
+        }
+        return out;
+    }};
+    const auto take = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        job = {};
+        job.project = str(project);
+        for (int i = 0; i < static_cast<int>(argv.size()); ++i) CHECK(job.take(i, static_cast<int>(argv.size()), argv.data()));
+        CHECK(job.asked());
+    };
+    take({"--check-files"});
+    CHECK(runWrite(job, rules) == 1 && seen == (std::vector<std::string>{"a.thing", "b/one.thing"})); // the module's isn't text, so nobody reads it
+    seen.clear();
+    take({"--check-file", "a.thing", "--check-file", "a.thing"});
+    CHECK(runWrite(job, rules) == 0 && seen.size() == 2);
+    take({"--check-file", "../a.thing"});
+    CHECK(runWrite(job, rules) == 1);
+    take({"--check-file", "none.thing"});
+    CHECK(runWrite(job, rules) == 1);
+    job.project = str(root / "nothing");
+    CHECK(runWrite(job, rules) == 1);
+
+    const CheckedFile bad{"assets/b c.thing", {{true, 12, "two\nlines: x"}, {false, 0, "line 3 is odd"}}}, good{"assets/a.thing", {}};
+    const std::string printed = "Game One\n" + checkedText(bad) + checkedText(good) + "CHECKED 2 file(s), 1 error(s), 1 warning(s)\r\n";
+    bool done = false;
+    const std::vector<CheckedFile> read = parseChecked(printed, &done);
+    CHECK(done && read.size() == 2 && read[0].file == bad.file && read[0].failed() && read[0].findings.size() == 2 && !read[1].failed());
+    CHECK(read.size() == 2 && read[0].findings[0].line == 12 && read[0].findings[0].text == "two lines: x" && !read[0].findings[1].error && read[0].findings[1].text == "line 3 is odd");
+    CHECK(parseChecked("CHECK ok a\n", &done).size() == 1 && !done);
+}
+
+void testFormats(const fs::path& root) {
+    const auto kindOf = [](const char* path) { const Format* f = formatOf(path); return std::string(f ? f->files : "(none)"); };
+    CHECK(kindOf("assets/ui/menu.ui") == "*.ui" && kindOf("modules/quest/assets/ui/q.ui") == "*.ui" && kindOf("modules/quest/src/q.ui") == "(none)");
+    CHECK(kindOf("mealkit.project") == "mealkit.project" && kindOf("tests/a/b.scenario") == "*.scenario" && kindOf("assets/strings/ko.txt") == "*.txt" && kindOf("assets/readme.txt") == "(none)");
+    CHECK(kindOf("assets/effects/.fx") == "(none)" && kindOf("assetsx/ui/a.ui") == "(none)");
+
+    const Format& ui = *formatOf("assets/ui/a.ui");
+    const auto errors = [](const Format& f, std::string_view text) {
+        std::string out;
+        for (const Finding& x : checkFormat(f, text)) out += (x.error ? "E" : "W") + std::to_string(x.line) + " ";
+        return out;
+    };
+    CHECK(errors(ui, "# x\n@format ui 1\nboard a 1 1\nend\n").empty() && errors(ui, "board a 1 1\n").empty() && errors(ui, "").empty() && errors(ui, "\xEF\xBB\xBF@format ui 1\r\n").empty());
+    CHECK(errors(ui, "@format ui 9\n") == "W1 " && errors(ui, "@format effect 1\n") == "E1 " && errors(ui, "@format ui x\n") == "E1 ");
+    CHECK(errors(ui, "@format ui 1\n@format ui 1\n") == "E2 " && errors(ui, "board\n@format ui 1\n") == "E2 " && errors(ui, "a\xFF") == "E0 ");
+    CHECK(errors(ui, "a\n<<<<<<< ours\nb\n=======\nc\n>>>>>>> theirs\n") == "E2 E6 ");
+    const Format& rec = *formatOf("tests/a.rec");
+    CHECK(rec.binary() && errors(rec, std::string("MKINPUT1\3\0\0\0", 12)).empty() && errors(rec, std::string("MKINPUT1\4\0\0\0", 12)) == "W0 " && errors(rec, "MKINPUT1\3") == "E0 " && errors(rec, "x") == "E0 ");
+    CHECK(errors(*formatOf("tests/a.scenario"), "seed 1\ntick 1 a == 2\n").empty());
+
+    const fs::path project = root / "formats";
+    CHECK(writeFile(str(project / "mealkit.project"), "@format project 1\nname x\n") && writeFile(str(project / "assets" / "ui" / "a.ui"), "@format fx 1\n") &&
+          writeFile(str(project / "build" / "a.scenario"), "\xFF") && writeFile(str(project / "modules" / "m" / "assets" / "ui" / "b.ui"), "@format ui 1\n") && writeFile(str(project / "assets" / "a.png"), "\xFF"));
+    const std::vector<CheckedFile> all = checkFormats(str(project));
+    CHECK(all.size() == 3 && all[0].file == "assets/ui/a.ui" && all[0].failed() && all[1].file == "mealkit.project" && !all[1].failed() && all[2].file == "modules/m/assets/ui/b.ui");
+}
+
+// What the fuzzer found: an op must not make a document that reads back as another one
+void testCoeditOddValues() {
+    using namespace coedit;
+    Doc doc, again;
+    std::string error, why;
+    CHECK(doc.parse("@format scene 6\nentity\nid 1\nname a\nfield p 1;2\nend\n", error));
+    CHECK(doc.apply({.type = OpType::Set, .id = 1, .key = "name", .value = "b \r "}) && doc.value(1, "name") == "b");
+    CHECK(!doc.apply({.type = OpType::Set, .id = 1, .key = "name", .value = "b\nend"}, &why) && !why.empty());
+    CHECK(!doc.apply({.type = OpType::Set, .id = 1, .key = "field x\ny", .value = "1"}) && !doc.apply({.type = OpType::Elem, .id = 1, .key = "field p", .value = "1\nend", .how = "s;"}));
+    CHECK(again.parse(doc.text(), error) && doc.difference(again).empty());
+    TableDoc table, read;
+    CHECK(table.parse("@format table 1\n lost\nx\r \nrow a\nx 1\r\nx 2\n", error) && table.value("", "x").empty() && !table.hasLine("", "") && table.value("a", "x") == "2");
+    for (const char* path : {"row", "#x", "@x"}) CHECK(!table.apply({.type = OpType::Table, .key = "t", .value = tableParts({"a", path, "1"}), .how = "s"}));
+    CHECK(table.apply({.type = OpType::Table, .key = "t", .value = tableParts({"b", "", "x 1\r\ny 2\r"}), .how = "i"}) && table.value("b", "y") == "2");
+    CHECK(read.parse(table.text(), error) && read.text() == table.text());
+    live::Instance info;
+    CHECK(!live::parseInfo("{\"port\":1e300,\"token\":\"x\"}", info) && !live::parseInfo("{\"port\":-5,\"token\":\"x\"}", info));
+    CHECK(live::parseInfo("{\"port\":80,\"pid\":-1,\"protocol\":1e99,\"token\":\"x\"}", info) && info.port == 80 && info.pid == 0 && info.protocol == 0);
+}
+
 int main() {
     const fs::path root = fs::current_path() / "contract_test_files";
     std::error_code ec;
@@ -1694,6 +1789,9 @@ int main() {
     testCoeditHost();
     testLineDiff();
     testWrite(root);
+    testChecks(root);
+    testFormats(root);
+    testCoeditOddValues();
     testReferences(root);
 
     fs::remove_all(root, ec);

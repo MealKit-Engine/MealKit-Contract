@@ -14,7 +14,8 @@ Changing the contract means changing this page, the code and the tests in one co
 | [Live connection](#live-connection) | `live::kProtocol` | `mkcontract/Live.h`, `Client.h`, `Json.h` |
 | [Module list](#module-list) | none yet (new columns are appended) | `mkcontract/Modules.h` |
 | [Co-edit ops](#co-edit-ops), [Co-edit session](#co-edit-session) | session `kProtocol` (currently 2, separate from `live::kProtocol`) | `mkcontract/Coedit.h`, `CoeditSession.h`, `CoeditPaint.h`, `CoeditNet.h`, `tools/CoeditServer.cpp` |
-| [Writing asset files](#writing-asset-files) | none | `mkcontract/Write.h` |
+| [Writing asset files](#writing-asset-files), [Checking files](#checking-files) | none | `mkcontract/Write.h`, `Formats.h` |
+| [Fuzzing](#fuzzing) | none | `mkcontract/Fuzz.h` |
 | [Asset references](#asset-references) | none | `mkcontract/References.h` |
 | [Object kinds](#object-kinds) | `@format object-kinds <N>` | none (the engine writes it, MkRender reads it) |
 | [Composition systems](#composition-systems) | `@format systems <N>` | none (the engine writes it, MkRender reads it) |
@@ -36,6 +37,8 @@ Every MealKit text format (engine, editor and tool formats alike):
 - **List files** hold one item per line (no comments, no format line).
 
 Key names never start with `@`, so the format line can't collide with a key. Line-based files with a fixed key order merge in git.
+
+What is in each of them is written down in [FORMATS.md](FORMATS.md).
 
 ## Writing asset files
 
@@ -62,6 +65,35 @@ A tool changes one text file of its own kinds for a script or an AI agent (MealK
 - Every write is kept in `<project>/build/undo-write/<file>/` (the last 20 of a file). `--undo-write` takes the newest one back, as long as the file is still what that
   write made of it; a file the write made is removed.
 - It prints `WRITE ok|preview|same|FAIL <file>...`, then `  error|warning [line N]: ...` lines, then the difference (`@@`, ` `, `-`, `+` lines). Exit code 1 on `FAIL`.
+
+## Checking files
+
+The check of `--write` over what is in a project already, writing nothing:
+
+```
+<tool> --check-files --project <folder>
+<tool> --check-file <file under assets> ... --project <folder>
+```
+
+- `--check-files` takes every file with an ending the tool writes, below `assets` (MkQA: `tests`) and below `modules/<name>/assets`. `--check-file` takes only the named ones, and can be repeated.
+- For each file it prints `CHECK ok|FAIL <file from the project folder>` and `  error|warning [line N]: ...` lines, and at the end `CHECKED <n> file(s), <n> error(s), <n> warning(s)`. Without
+  that last line the tool didn't come to its end. Exit code 1 when there is an error; warnings don't change it.
+- A tool that has it says `checks 1` in its [manifest](#tool-manifest). A caller asks this first: a tool without it would open its window.
+- All tools and all formats at once: `MkQA --check --project <folder>` ([FORMATS.md](FORMATS.md#checking-a-project)).
+
+## Fuzzing
+
+Everything that reads a file or a message is run on broken input. `mkcontract/Fuzz.h` is a header for that: a program lists its readers as targets, each with a few good inputs, and the
+header changes them at random. It needs no other compiler or library, so the same program is a test everywhere; built with `MKCONTRACT_LIBFUZZER` on Clang it is a libFuzzer target.
+
+```
+<name>_fuzz [--fuzz-runs <n>] [--fuzz-seconds <n>] [--fuzz-only <target>] [--fuzz-seed <n>] [--fuzz-file <file>]
+```
+
+- Without options it runs a fixed number of inputs, the same ones each time: that is the test. Longer runs are for after a change to a reader, best in a build with the address and
+  undefined behavior sanitizers.
+- An input that crashes stays in `fuzz-crash-<target>.bin`, and `--fuzz-file` runs it again. Fix the reader, and add the input to the reader's tests when it shows something new.
+- A target also checks what must always hold: what was read, written and read again is the same.
 
 ## Asset references
 
@@ -170,6 +202,7 @@ opens .events .wav
 | `version` | no | the tool's own version, shown only |
 | `opens` | no | file extensions the tool opens, space-separated |
 | `writes` | no | endings of the files the tool changes with [`--write`](#writing-asset-files), space-separated. A caller asks this first: a tool without it would open its window |
+| `checks` | no | `1`: the tool takes [`--check-files`](#checking-files). A caller asks this first, as with `writes` |
 | `references` | no | `1`: the tool takes [`--uses`, `--rename-asset` and `--undo-rename`](#asset-references). A caller asks this first, as with `writes` |
 | `summary` | no | one line hosts show under the name (MkManager's Tools page) |
 | `icon` | no | one keyword hosts pick a picture for (`audio`, `ui`, `render`, ...), like [module icons](#module-icons) |
