@@ -204,13 +204,36 @@ Several instances of one project (an editor plus game windows) each have their o
 |---|---|
 | `GET api/hello` | `{"protocol","kind","project","engine","pid","services":[…],"topics":[…]}` |
 | `GET api/events?topics=a,b` | Server-Sent Events: `event: <topic>` + `data: <JSON>` blocks for the listed topics, kept open |
-| `* <service>/…` | a feature the host added (`audio/` and `ui/` in games and the editor, `penpot/` in the editor, `scene/` and `agent/` below) |
+| `* <service>/…` | a feature the host added (`audio/` and `ui/` in games and the editor, `penpot/` in the editor, `assets/`, `scene/` and `agent/` below) |
 
 - Request bodies are forms (`application/x-www-form-urlencoded`) unless a service says otherwise; responses are JSON (`{"error":"…"}` with a 4xx/5xx status).
 - Requests with an `Origin` header (browsers) are refused unless the service allows that origin, so web pages can't call the local server.
 - The host handles requests on its main thread between frames: keep them short.
+- A game that is closed and started again is another instance: a new file, port and token. `mkcontract/Events.h` (the event stream) and `mkcontract/Preview.h` (unsaved edits) follow a project instead of an instance, and connect again by themselves.
 
 `live::kProtocol` (currently **1**) is bumped when a path or response shape changes in a way that breaks a tool that knows the old one. An added path, query or field doesn't bump it: tools ignore fields they don't know, and take a missing one (or a 404 on the path) as an older engine. Tools say which version they speak in their manifest.
+
+### Assets service
+
+One way for every tool to show edits that aren't saved yet, in games and in the editor (engine 0.9.76). The game shows the text instead of the file; nothing is written. `mkcontract::live::Preview` does all of this for a tool.
+
+| Path | Query / body | What |
+|---|---|---|
+| `POST assets/preview` | query: `path` (under `assets/`, `ui/menu.ui`), `session` (a random word the tool makes at each start), optional `keep=1`; body: the whole text of the file as it is, not a form | shows the text. An empty body goes back to the file (only what this session shows). `keep=1` with an empty body: the text it has is still wanted |
+| `GET assets/previews` | | `{"extensions":[".fx",".ui"],"previews":[{"path":"ui/menu.ui","session":"5f0c9a1e","seconds":3.2}]}`: what can be shown, and what is shown now with the seconds until it ends |
+
+| Answer | When |
+|---|---|
+| 200 `{"ok":true}` | shown, kept, or back to the file |
+| 400 `{"ok":false,"error":"line 3: ..."}` | no `path` or `session`, or the text has errors: what was shown before stays |
+| 409 `{"ok":false,"taken":true,"error":"..."}` | `keep=1`, and another session shows its text of this file. Without `taken`: nothing is shown any more, the tool sends the whole text again |
+| 415 `{"ok":false,"error":"..."}` | this engine can't show such files |
+| 503 `{"ok":false,"error":"..."}` | nothing there uses such files now (a screen in an editor that isn't playing); try again later |
+| 404 `{"error":"not found"}` | an engine before 0.9.76. Effects can still be shown with `effects/preview?name=<effect>` (0.9.65) |
+
+- A preview ends 5 seconds after its last request (send one every 1 to 2 seconds). An update of the game counts as 0.25 seconds at most, so a loading screen doesn't end it.
+- When two sessions send a text of the same file, the last one is shown.
+- Sound events have their own preview with mute and solo (`audio/preview` below).
 
 ### Scene service
 
