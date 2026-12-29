@@ -493,7 +493,7 @@ one item per line, fields separated by tabs (tabs and line breaks inside fields 
 
 ```text
 installed <name> <version> <modified file count> <.new file count> <source> <type> <title> <summary> <tags> <icon>
-module    <name> <version for this engine, or -> <newest version> <engine MAJOR.MINOR of that> <title> <summary> <tags (space-separated)> <author> <repo> <icon>
+module    <name> <version for this engine, or -> <newest version> <engine of that, MAJOR.MINOR or MAJOR.MINOR.PATCH> <title> <summary> <tags (space-separated)> <author> <repo> <icon>
 error     <why the registry list couldn't be fetched>
 ```
 
