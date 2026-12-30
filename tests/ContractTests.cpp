@@ -1,14 +1,18 @@
 // mkcontract tests (no network, no window): writes a fake user folder, tools and live info files under the build folder and reads them back.
 //   mkcontract_tests   PASS or FAILED at the end
+#include "../src/Sockets.h"
 #include "../tools/SessionFiles.h"
 #include "mkcontract/Client.h"
 #include "mkcontract/Coedit.h"
 #include "mkcontract/CoeditNet.h"
 #include "mkcontract/CoeditSession.h"
+#include "mkcontract/Events.h"
 #include "mkcontract/Files.h"
+#include "mkcontract/Formats.h"
 #include "mkcontract/Json.h"
 #include "mkcontract/Live.h"
 #include "mkcontract/Modules.h"
+#include "mkcontract/Preview.h"
 #include "mkcontract/Project.h"
 #include "mkcontract/References.h"
 #include "mkcontract/Text.h"
@@ -17,6 +21,7 @@
 #include "mkcontract/Write.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <map>
@@ -24,7 +29,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <thread>
 #include <string>
@@ -161,7 +168,7 @@ void testTools(const fs::path& root) {
               "# MealKit tool manifest\n@format tool 1\nname Audio\nexe bin/MealKitAudio.exe\nversion 0.2.0\nprotocol 1\nopens .events .wav\n"
               "summary Game sound events\nicon audio\n");
     writeFile(str(installed / "broken" / kToolManifest), "name Broken\nexe x.exe\n"); // no protocol
-    writeFile(str(installed / "newer" / kToolManifest), "@format tool 2\nname Newer\nexe n.exe\nprotocol 1\nshape round\n");
+    writeFile(str(installed / "newer" / kToolManifest), "@format tool 2\nname Newer\nexe n.exe\nprotocol 1\nshape round\nchecks 1\n");
     // A toolPath folder that is itself a tool, with a name that's already taken: the first one (installed) wins
     writeFile(str(root / "extra" / kToolManifest), "@format tool 1\nname Audio\nexe other.exe\nprotocol 1\n");
 
@@ -174,7 +181,7 @@ void testTools(const fs::path& root) {
     CHECK(pathOf(t.exe).is_absolute() && pathOf(t.exe).filename() == "MealKitAudio.exe");
     CHECK(!readToolManifest(str(installed / "broken"), t, &error) && !error.empty());
     CHECK(!readToolManifest(str(root / "nothing"), t, &error));
-    CHECK(readToolManifest(str(installed / "newer"), t) && t.warnings.size() == 2); // newer format + unknown key
+    CHECK(readToolManifest(str(installed / "newer"), t) && t.warnings.size() == 2 && t.checks); // newer format + unknown key
 
     const std::vector<std::string> roots = toolSearchRoots();
     CHECK(roots.size() == 2);
@@ -251,6 +258,234 @@ void testLive(const fs::path& root) {
     closed.port = 1; // nothing listens on port 1
     closed.token = "x";
     CHECK(live::request(closed, "GET", "api/hello", {}, 100).status == 0);
+}
+
+// A game's live server, as small as the clients need it: hello, assets/preview (or effects/preview, as before) and the event stream
+class FakeGame {
+public:
+    std::string services = "[\"assets\"]";
+    bool playing = true;
+    std::map<std::string, std::string> shown; // by the path or name asked for
+    std::vector<std::string> requests;
+    std::mutex mutex;
+
+    void start(const std::string& project, uint32_t pid) {
+        using namespace live::detail;
+        startup();
+        m_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(0x7F000001u);
+        CHECK(bind(m_socket, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0 && listen(m_socket, 8) == 0);
+        socklen_t size = sizeof(a);
+        getsockname(m_socket, reinterpret_cast<sockaddr*>(&a), &size);
+        setTimeout(m_socket, 20);
+        live::Instance in;
+        in.protocol = live::kProtocol;
+        in.kind = "game";
+        in.pid = pid;
+        in.port = ntohs(a.sin_port);
+        in.token = "t" + std::to_string(pid);
+        m_token = in.token;
+        m_info = joinPath(project, std::string(live::kInfoFolder) + "/" + live::infoFileName(in.kind, pid));
+        writeFile(m_info, live::infoJson(in));
+        m_quit = false;
+        m_thread = std::thread([this] { run(); });
+    }
+    void stop() {
+        m_quit = true;
+        if (m_thread.joinable()) m_thread.join();
+        fs::remove(pathOf(m_info));
+        shown.clear();
+        m_owner.clear();
+    }
+    void forget() { // as 5 s without a request
+        const std::lock_guard<std::mutex> lock(mutex);
+        shown.clear();
+        m_owner.clear();
+    }
+    void takeOver(const std::string& path) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        m_owner[path] = "someone";
+    }
+    std::string text(const std::string& path) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        return shown.contains(path) ? shown[path] : std::string();
+    }
+    size_t count(const std::string& part) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        return static_cast<size_t>(std::count_if(requests.begin(), requests.end(), [&](const std::string& r) { return r.find(part) != std::string::npos; }));
+    }
+
+private:
+    static std::string valueOf(const std::string& path, const std::string& key) {
+        const size_t at = path.find(key + "=");
+        if (at == std::string::npos) return {};
+        std::string v = path.substr(at + key.size() + 1);
+        v = v.substr(0, v.find('&'));
+        for (size_t s; (s = v.find("%2F")) != std::string::npos;) v.replace(s, 3, "/");
+        return v;
+    }
+    std::string answer(const std::string& path, const std::string& body, int& status) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        requests.push_back(path);
+        if (path == "api/hello") return "{\"services\":" + services + "}";
+        const bool assets = path.rfind("assets/preview?", 0) == 0 && services.find("assets") != std::string::npos;
+        if (!assets && path.rfind("effects/", 0) != 0) return status = 404, "{\"error\":\"not found\"}";
+        const std::string key = valueOf(path, assets ? "path" : "name"), session = valueOf(path, "session");
+        if (assets && !playing) return status = 503, "{\"ok\":false,\"error\":\"not playing\"}";
+        if (path.find("keep=1") != std::string::npos) {
+            if (m_owner[key] == session) return "{\"ok\":true}";
+            return status = 409, m_owner[key].empty() ? "{\"ok\":false}" : "{\"ok\":false,\"taken\":true}";
+        }
+        if (body.find("bad") != std::string::npos) return status = 400, "{\"ok\":false,\"error\":\"line 2: bad\"}";
+        if (body.empty()) shown.erase(key), m_owner.erase(key);
+        else shown[key] = body, m_owner[key] = session;
+        return "{\"ok\":true}";
+    }
+    void run() {
+        using namespace live::detail;
+        std::vector<SocketHandle> streams;
+        int ticks = 0;
+        while (!m_quit) {
+            fd_set set;
+            FD_ZERO(&set);
+            FD_SET(m_socket, &set);
+            timeval wait{0, 10000};
+            if (select(static_cast<int>(m_socket) + 1, &set, nullptr, nullptr, &wait) > 0) {
+                const SocketHandle s = accept(m_socket, nullptr, nullptr);
+                if (s == kNoSocket) continue;
+                setTimeout(s, 500);
+                std::string in;
+                char buffer[4096];
+                size_t head = std::string::npos, length = 0;
+                while (head == std::string::npos || in.size() < head + 4 + length) {
+                    const auto n = recv(s, buffer, sizeof(buffer), 0);
+                    if (n <= 0) break;
+                    in.append(buffer, static_cast<size_t>(n));
+                    head = in.find("\r\n\r\n");
+                    const size_t at = in.find("Content-Length: ");
+                    if (at != std::string::npos) length = static_cast<size_t>(std::atoi(in.c_str() + at + 16));
+                }
+                const size_t a = in.find("/" + m_token + "/");
+                std::string path = a == std::string::npos ? std::string() : in.substr(a + m_token.size() + 2);
+                path = path.substr(0, path.find(' '));
+                if (path.rfind("api/events?topics=stats", 0) == 0) {
+                    sendAll(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: connected\n\n");
+                    streams.push_back(s);
+                    continue;
+                }
+                int status = 200;
+                const std::string body = answer(path, head == std::string::npos ? std::string() : in.substr(head + 4), status);
+                sendAll(s, "HTTP/1.1 " + std::to_string(status) + " X\r\n\r\n" + body);
+                closeSocket(s);
+            }
+            for (const SocketHandle s : streams) sendAll(s, "event: stats\ndata: {\"n\":" + std::to_string(++ticks) + "}\n\n");
+        }
+        for (const SocketHandle s : streams) closeSocket(s);
+        closeSocket(m_socket);
+    }
+    live::detail::SocketHandle m_socket = live::detail::kNoSocket;
+    std::string m_token, m_info;
+    std::map<std::string, std::string> m_owner; // session by path
+    std::atomic<bool> m_quit{false};
+    std::thread m_thread;
+};
+
+bool waitFor(const std::function<bool()>& done, int seconds = 10) {
+    for (int i = 0; i < seconds * 100; ++i) {
+        if (done()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return done();
+}
+
+void testPreview(const fs::path& root) {
+    const std::string project = str(root / "preview project");
+    FakeGame game;
+    live::Preview preview;
+    preview.want(project, {{"ui/menu.ui", "one"}, {"effects/a/b.fx", "fx"}}); // before there is a game
+    game.start(project, 11);
+    CHECK(waitFor([&] { return game.text("ui/menu.ui") == "one" && game.text("effects/a/b.fx") == "fx"; }));
+    CHECK(waitFor([&] { return preview.report().games == 1; }) && preview.report().old == 0 && preview.report().error.empty());
+
+    preview.want(project, {{"ui/menu.ui", "bad"}}); // refused: the one before stays; the effect goes back to its file
+    CHECK(waitFor([&] { return preview.report().error == "ui/menu.ui: line 2: bad"; }) && game.text("ui/menu.ui") == "one");
+    CHECK(game.text("effects/a/b.fx").empty());
+    preview.want(project, {{"ui/menu.ui", "two"}});
+    CHECK(waitFor([&] { return game.text("ui/menu.ui") == "two" && preview.report().error.empty(); }));
+
+    // Kept without sending it again, and sent again when the game forgot it
+    const size_t whole = game.count("session");
+    CHECK(waitFor([&] { return game.count("keep=1") > 0; }) && game.count("session") - whole == game.count("keep=1"));
+    game.forget();
+    CHECK(waitFor([&] { return game.text("ui/menu.ui") == "two"; }));
+
+    game.takeOver("ui/menu.ui"); // by another tool: no fight over it, until this one changes
+    CHECK(waitFor([&] { return preview.report().taken == 1; }));
+    preview.want(project, {{"ui/menu.ui", "three"}});
+    CHECK(waitFor([&] { return game.text("ui/menu.ui") == "three" && preview.report().taken == 0; }));
+
+    game.stop(); // the game starts again, as another process
+    game.start(project, 12);
+    CHECK(waitFor([&] { return game.text("ui/menu.ui") == "three"; }));
+    preview.post("effects/play?name=x");
+    CHECK(waitFor([&] { return game.count("effects/play?name=x") == 1; }));
+    preview.stop();
+    CHECK(game.text("ui/menu.ui").empty());
+    game.stop();
+
+    // An engine before the assets service shows effects alone; one with nobody to show a screen says so
+    game.services = "[\"effects\"]";
+    game.start(project, 13);
+    preview.want(project, {{"effects/a/b.fx", "fx"}});
+    CHECK(waitFor([&] { return game.text("a/b") == "fx" && preview.report().games == 1; }));
+    preview.want(project, {{"ui/menu.ui", "one"}});
+    CHECK(waitFor([&] { return preview.report().old == 1; }) && preview.report().games == 0);
+    preview.stop();
+    game.stop();
+    game.services = "[\"assets\"]";
+    game.playing = false;
+    game.start(project, 14);
+    preview.want(project, {{"ui/menu.ui", "one"}});
+    CHECK(waitFor([&] { return preview.report().idle == 1; }));
+    game.playing = true;
+    CHECK(waitFor([&] { return game.text("ui/menu.ui") == "one"; }));
+    preview.stop();
+    game.stop();
+}
+
+void testEvents(const fs::path& root) {
+    const std::string bytes = ": hi\n\nevent: a\ndata: 1\ndata: 2\r\n\r\nid: 7\ndata:x\n\nevent: none\n\ndata: cut";
+    for (size_t piece = 1; piece <= bytes.size(); ++piece) {
+        live::EventReader reader;
+        std::vector<live::Event> out;
+        for (size_t at = 0; at < bytes.size(); at += piece) reader.feed(std::string_view(bytes).substr(at, piece), out);
+        CHECK(out.size() == 2 && out[0].topic == "a" && out[0].data == "1\n2" && out[1].topic == "message" && out[1].data == "x");
+    }
+    live::EventReader reader;
+    std::vector<live::Event> out;
+    reader.feed("data: " + std::string(live::EventReader::kMaxEvent + 100, 'x') + "\n\ndata: y\n\n", out);
+    CHECK(out.size() == 1 && out[0].data == "y");
+
+    const std::string project = str(root / "event project");
+    live::EventStream stream;
+    stream.follow(project, "game", {"stats"}); // before there is a game
+    FakeGame game;
+    game.start(project, 21);
+    std::vector<live::Event> got;
+    const auto some = [&] { return got = stream.take(), !got.empty(); };
+    CHECK(waitFor(some) && got[0].topic == "stats" && got[0].data == "{\"n\":1}");
+    live::Instance to;
+    CHECK(stream.connected(&to) && to.pid == 21 && stream.connections() == 1);
+    game.stop();
+    CHECK(waitFor([&] { return !stream.connected(); }));
+    stream.take();
+    game.start(project, 22);
+    CHECK(waitFor(some) && stream.connected(&to) && to.pid == 22 && stream.connections() == 2);
+    stream.stop();
+    CHECK(!stream.connected() && stream.take().empty());
+    game.stop();
 }
 
 void testModules() {
@@ -1431,6 +1666,100 @@ void testWrite(const fs::path& root) {
 #endif
 }
 
+// --check-files, --check-file, and reading what they print
+void testChecks(const fs::path& root) {
+    const fs::path project = root / "checks" / "game";
+    CHECK(writeFile(str(project / "mealkit.project"), "@format project 1\nname One\n") && writeFile(str(project / "assets" / "b" / "one.thing"), "ok\r\nbad here\r\nhm\r\n") &&
+          writeFile(str(project / "assets" / "a.thing"), "ok\n") && writeFile(str(project / "assets" / "a.other"), "bad\n") && writeFile(str(project / "assets" / ".git" / "x.thing"), "bad\n") &&
+          writeFile(str(project / "modules" / "quest" / "assets" / "q.thing"), "bad\xFF\n"));
+    std::vector<std::string> seen;
+    WriteJob job;
+    const WriteRules rules{{".thing"}, [&](const std::string& text) {
+        seen.push_back(job.file);
+        std::vector<Finding> out;
+        int line = 0;
+        for (const std::string& l : splitLines(text)) {
+            ++line;
+            if (l == "hm" || l.rfind("bad", 0) == 0) out.push_back({l != "hm", line, l});
+        }
+        return out;
+    }};
+    const auto take = [&](std::vector<std::string> args) {
+        std::vector<char*> argv;
+        for (std::string& a : args) argv.push_back(a.data());
+        job = {};
+        job.project = str(project);
+        for (int i = 0; i < static_cast<int>(argv.size()); ++i) CHECK(job.take(i, static_cast<int>(argv.size()), argv.data()));
+        CHECK(job.asked());
+    };
+    take({"--check-files"});
+    CHECK(runWrite(job, rules) == 1 && seen == (std::vector<std::string>{"a.thing", "b/one.thing"})); // the module's isn't text, so nobody reads it
+    seen.clear();
+    take({"--check-file", "a.thing", "--check-file", "a.thing"});
+    CHECK(runWrite(job, rules) == 0 && seen.size() == 2);
+    take({"--check-file", "../a.thing"});
+    CHECK(runWrite(job, rules) == 1);
+    take({"--check-file", "none.thing"});
+    CHECK(runWrite(job, rules) == 1);
+    job.project = str(root / "nothing");
+    CHECK(runWrite(job, rules) == 1);
+
+    const CheckedFile bad{"assets/b c.thing", {{true, 12, "two\nlines: x"}, {false, 0, "line 3 is odd"}}}, good{"assets/a.thing", {}};
+    const std::string printed = "Game One\n" + checkedText(bad) + checkedText(good) + "CHECKED 2 file(s), 1 error(s), 1 warning(s)\r\n";
+    bool done = false;
+    const std::vector<CheckedFile> read = parseChecked(printed, &done);
+    CHECK(done && read.size() == 2 && read[0].file == bad.file && read[0].failed() && read[0].findings.size() == 2 && !read[1].failed());
+    CHECK(read.size() == 2 && read[0].findings[0].line == 12 && read[0].findings[0].text == "two lines: x" && !read[0].findings[1].error && read[0].findings[1].text == "line 3 is odd");
+    CHECK(parseChecked("CHECK ok a\n", &done).size() == 1 && !done);
+}
+
+void testFormats(const fs::path& root) {
+    const auto kindOf = [](const char* path) { const Format* f = formatOf(path); return std::string(f ? f->files : "(none)"); };
+    CHECK(kindOf("assets/ui/menu.ui") == "*.ui" && kindOf("modules/quest/assets/ui/q.ui") == "*.ui" && kindOf("modules/quest/src/q.ui") == "(none)");
+    CHECK(kindOf("mealkit.project") == "mealkit.project" && kindOf("tests/a/b.scenario") == "*.scenario" && kindOf("assets/strings/ko.txt") == "*.txt" && kindOf("assets/readme.txt") == "(none)");
+    CHECK(kindOf("assets/effects/.fx") == "(none)" && kindOf("assetsx/ui/a.ui") == "(none)");
+
+    const Format& ui = *formatOf("assets/ui/a.ui");
+    const auto errors = [](const Format& f, std::string_view text) {
+        std::string out;
+        for (const Finding& x : checkFormat(f, text)) out += (x.error ? "E" : "W") + std::to_string(x.line) + " ";
+        return out;
+    };
+    CHECK(errors(ui, "# x\n@format ui 1\nboard a 1 1\nend\n").empty() && errors(ui, "board a 1 1\n").empty() && errors(ui, "").empty() && errors(ui, "\xEF\xBB\xBF@format ui 1\r\n").empty());
+    CHECK(errors(ui, "@format ui 9\n") == "W1 " && errors(ui, "@format effect 1\n") == "E1 " && errors(ui, "@format ui x\n") == "E1 ");
+    CHECK(errors(ui, "@format ui 1\n@format ui 1\n") == "E2 " && errors(ui, "board\n@format ui 1\n") == "E2 " && errors(ui, "a\xFF") == "E0 ");
+    CHECK(errors(ui, "a\n<<<<<<< ours\nb\n=======\nc\n>>>>>>> theirs\n") == "E2 E6 ");
+    const Format& rec = *formatOf("tests/a.rec");
+    CHECK(rec.binary() && errors(rec, std::string("MKINPUT1\3\0\0\0", 12)).empty() && errors(rec, std::string("MKINPUT1\4\0\0\0", 12)) == "W0 " && errors(rec, "MKINPUT1\3") == "E0 " && errors(rec, "x") == "E0 ");
+    CHECK(errors(*formatOf("tests/a.scenario"), "seed 1\ntick 1 a == 2\n").empty());
+
+    const fs::path project = root / "formats";
+    CHECK(writeFile(str(project / "mealkit.project"), "@format project 1\nname x\n") && writeFile(str(project / "assets" / "ui" / "a.ui"), "@format fx 1\n") &&
+          writeFile(str(project / "build" / "a.scenario"), "\xFF") && writeFile(str(project / "modules" / "m" / "assets" / "ui" / "b.ui"), "@format ui 1\n") && writeFile(str(project / "assets" / "a.png"), "\xFF"));
+    const std::vector<CheckedFile> all = checkFormats(str(project));
+    CHECK(all.size() == 3 && all[0].file == "assets/ui/a.ui" && all[0].failed() && all[1].file == "mealkit.project" && !all[1].failed() && all[2].file == "modules/m/assets/ui/b.ui");
+}
+
+// What the fuzzer found: an op must not make a document that reads back as another one
+void testCoeditOddValues() {
+    using namespace coedit;
+    Doc doc, again;
+    std::string error, why;
+    CHECK(doc.parse("@format scene 6\nentity\nid 1\nname a\nfield p 1;2\nend\n", error));
+    CHECK(doc.apply({.type = OpType::Set, .id = 1, .key = "name", .value = "b \r "}) && doc.value(1, "name") == "b");
+    CHECK(!doc.apply({.type = OpType::Set, .id = 1, .key = "name", .value = "b\nend"}, &why) && !why.empty());
+    CHECK(!doc.apply({.type = OpType::Set, .id = 1, .key = "field x\ny", .value = "1"}) && !doc.apply({.type = OpType::Elem, .id = 1, .key = "field p", .value = "1\nend", .how = "s;"}));
+    CHECK(again.parse(doc.text(), error) && doc.difference(again).empty());
+    TableDoc table, read;
+    CHECK(table.parse("@format table 1\n lost\nx\r \nrow a\nx 1\r\nx 2\n", error) && table.value("", "x").empty() && !table.hasLine("", "") && table.value("a", "x") == "2");
+    for (const char* path : {"row", "#x", "@x"}) CHECK(!table.apply({.type = OpType::Table, .key = "t", .value = tableParts({"a", path, "1"}), .how = "s"}));
+    CHECK(table.apply({.type = OpType::Table, .key = "t", .value = tableParts({"b", "", "x 1\r\ny 2\r"}), .how = "i"}) && table.value("b", "y") == "2");
+    CHECK(read.parse(table.text(), error) && read.text() == table.text());
+    live::Instance info;
+    CHECK(!live::parseInfo("{\"port\":1e300,\"token\":\"x\"}", info) && !live::parseInfo("{\"port\":-5,\"token\":\"x\"}", info));
+    CHECK(live::parseInfo("{\"port\":80,\"pid\":-1,\"protocol\":1e99,\"token\":\"x\"}", info) && info.port == 80 && info.pid == 0 && info.protocol == 0);
+}
+
 int main() {
     const fs::path root = fs::current_path() / "contract_test_files";
     std::error_code ec;
@@ -1444,6 +1773,8 @@ int main() {
     testProjects(root);
     testJson();
     testLive(root);
+    testPreview(root);
+    testEvents(root);
     testModules();
     testCoedit();
     testCoeditSession();
@@ -1458,6 +1789,9 @@ int main() {
     testCoeditHost();
     testLineDiff();
     testWrite(root);
+    testChecks(root);
+    testFormats(root);
+    testCoeditOddValues();
     testReferences(root);
 
     fs::remove_all(root, ec);

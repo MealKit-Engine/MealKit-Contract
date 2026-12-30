@@ -14,7 +14,8 @@ Changing the contract means changing this page, the code and the tests in one co
 | [Live connection](#live-connection) | `live::kProtocol` | `mkcontract/Live.h`, `Client.h`, `Json.h` |
 | [Module list](#module-list) | none yet (new columns are appended) | `mkcontract/Modules.h` |
 | [Co-edit ops](#co-edit-ops), [Co-edit session](#co-edit-session) | session `kProtocol` (currently 2, separate from `live::kProtocol`) | `mkcontract/Coedit.h`, `CoeditSession.h`, `CoeditPaint.h`, `CoeditNet.h`, `tools/CoeditServer.cpp` |
-| [Writing asset files](#writing-asset-files) | none | `mkcontract/Write.h` |
+| [Writing asset files](#writing-asset-files), [Checking files](#checking-files) | none | `mkcontract/Write.h`, `Formats.h` |
+| [Fuzzing](#fuzzing) | none | `mkcontract/Fuzz.h` |
 | [Asset references](#asset-references) | none | `mkcontract/References.h` |
 | [Object kinds](#object-kinds) | `@format object-kinds <N>` | none (the engine writes it, MkRender reads it) |
 | [Composition systems](#composition-systems) | `@format systems <N>` | none (the engine writes it, MkRender reads it) |
@@ -36,6 +37,8 @@ Every MealKit text format (engine, editor and tool formats alike):
 - **List files** hold one item per line (no comments, no format line).
 
 Key names never start with `@`, so the format line can't collide with a key. Line-based files with a fixed key order merge in git.
+
+What is in each of them is written down in [FORMATS.md](FORMATS.md).
 
 ## Writing asset files
 
@@ -62,6 +65,35 @@ A tool changes one text file of its own kinds for a script or an AI agent (MealK
 - Every write is kept in `<project>/build/undo-write/<file>/` (the last 20 of a file). `--undo-write` takes the newest one back, as long as the file is still what that
   write made of it; a file the write made is removed.
 - It prints `WRITE ok|preview|same|FAIL <file>...`, then `  error|warning [line N]: ...` lines, then the difference (`@@`, ` `, `-`, `+` lines). Exit code 1 on `FAIL`.
+
+## Checking files
+
+The check of `--write` over what is in a project already, writing nothing:
+
+```
+<tool> --check-files --project <folder>
+<tool> --check-file <file under assets> ... --project <folder>
+```
+
+- `--check-files` takes every file with an ending the tool writes, below `assets` (MkQA: `tests`) and below `modules/<name>/assets`. `--check-file` takes only the named ones, and can be repeated.
+- For each file it prints `CHECK ok|FAIL <file from the project folder>` and `  error|warning [line N]: ...` lines, and at the end `CHECKED <n> file(s), <n> error(s), <n> warning(s)`. Without
+  that last line the tool didn't come to its end. Exit code 1 when there is an error; warnings don't change it.
+- A tool that has it says `checks 1` in its [manifest](#tool-manifest). A caller asks this first: a tool without it would open its window.
+- All tools and all formats at once: `MkQA --check --project <folder>` ([FORMATS.md](FORMATS.md#checking-a-project)).
+
+## Fuzzing
+
+Everything that reads a file or a message is run on broken input. `mkcontract/Fuzz.h` is a header for that: a program lists its readers as targets, each with a few good inputs, and the
+header changes them at random. It needs no other compiler or library, so the same program is a test everywhere; built with `MKCONTRACT_LIBFUZZER` on Clang it is a libFuzzer target.
+
+```
+<name>_fuzz [--fuzz-runs <n>] [--fuzz-seconds <n>] [--fuzz-only <target>] [--fuzz-seed <n>] [--fuzz-file <file>]
+```
+
+- Without options it runs a fixed number of inputs, the same ones each time: that is the test. Longer runs are for after a change to a reader, best in a build with the address and
+  undefined behavior sanitizers.
+- An input that crashes stays in `fuzz-crash-<target>.bin`, and `--fuzz-file` runs it again. Fix the reader, and add the input to the reader's tests when it shows something new.
+- A target also checks what must always hold: what was read, written and read again is the same.
 
 ## Asset references
 
@@ -170,6 +202,7 @@ opens .events .wav
 | `version` | no | the tool's own version, shown only |
 | `opens` | no | file extensions the tool opens, space-separated |
 | `writes` | no | endings of the files the tool changes with [`--write`](#writing-asset-files), space-separated. A caller asks this first: a tool without it would open its window |
+| `checks` | no | `1`: the tool takes [`--check-files`](#checking-files). A caller asks this first, as with `writes` |
 | `references` | no | `1`: the tool takes [`--uses`, `--rename-asset` and `--undo-rename`](#asset-references). A caller asks this first, as with `writes` |
 | `summary` | no | one line hosts show under the name (MkManager's Tools page) |
 | `icon` | no | one keyword hosts pick a picture for (`audio`, `ui`, `render`, ...), like [module icons](#module-icons) |
@@ -204,13 +237,36 @@ Several instances of one project (an editor plus game windows) each have their o
 |---|---|
 | `GET api/hello` | `{"protocol","kind","project","engine","pid","services":[…],"topics":[…]}` |
 | `GET api/events?topics=a,b` | Server-Sent Events: `event: <topic>` + `data: <JSON>` blocks for the listed topics, kept open |
-| `* <service>/…` | a feature the host added (`audio/` and `ui/` in games and the editor, `penpot/` in the editor, `scene/` and `agent/` below) |
+| `* <service>/…` | a feature the host added (`audio/` and `ui/` in games and the editor, `penpot/` in the editor, `assets/`, `scene/` and `agent/` below) |
 
 - Request bodies are forms (`application/x-www-form-urlencoded`) unless a service says otherwise; responses are JSON (`{"error":"…"}` with a 4xx/5xx status).
 - Requests with an `Origin` header (browsers) are refused unless the service allows that origin, so web pages can't call the local server.
 - The host handles requests on its main thread between frames: keep them short.
+- A game that is closed and started again is another instance: a new file, port and token. `mkcontract/Events.h` (the event stream) and `mkcontract/Preview.h` (unsaved edits) follow a project instead of an instance, and connect again by themselves.
 
 `live::kProtocol` (currently **1**) is bumped when a path or response shape changes in a way that breaks a tool that knows the old one. An added path, query or field doesn't bump it: tools ignore fields they don't know, and take a missing one (or a 404 on the path) as an older engine. Tools say which version they speak in their manifest.
+
+### Assets service
+
+One way for every tool to show edits that aren't saved yet, in games and in the editor (engine 0.9.76). The game shows the text instead of the file; nothing is written. `mkcontract::live::Preview` does all of this for a tool.
+
+| Path | Query / body | What |
+|---|---|---|
+| `POST assets/preview` | query: `path` (under `assets/`, `ui/menu.ui`), `session` (a random word the tool makes at each start), optional `keep=1`; body: the whole text of the file as it is, not a form | shows the text. An empty body goes back to the file (only what this session shows). `keep=1` with an empty body: the text it has is still wanted |
+| `GET assets/previews` | | `{"extensions":[".fx",".ui"],"previews":[{"path":"ui/menu.ui","session":"5f0c9a1e","seconds":3.2}]}`: what can be shown, and what is shown now with the seconds until it ends |
+
+| Answer | When |
+|---|---|
+| 200 `{"ok":true}` | shown, kept, or back to the file |
+| 400 `{"ok":false,"error":"line 3: ..."}` | no `path` or `session`, or the text has errors: what was shown before stays |
+| 409 `{"ok":false,"taken":true,"error":"..."}` | `keep=1`, and another session shows its text of this file. Without `taken`: nothing is shown any more, the tool sends the whole text again |
+| 415 `{"ok":false,"error":"..."}` | this engine can't show such files |
+| 503 `{"ok":false,"error":"..."}` | nothing there uses such files now (a screen in an editor that isn't playing); try again later |
+| 404 `{"error":"not found"}` | an engine before 0.9.76. Effects can still be shown with `effects/preview?name=<effect>` (0.9.65) |
+
+- A preview ends 5 seconds after its last request (send one every 1 to 2 seconds). An update of the game counts as 0.25 seconds at most, so a loading screen doesn't end it.
+- When two sessions send a text of the same file, the last one is shown.
+- Sound events have their own preview with mute and solo (`audio/preview` below).
 
 ### Scene service
 

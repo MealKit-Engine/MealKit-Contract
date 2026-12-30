@@ -16,8 +16,11 @@ They share files and a local HTTP connection only, so each one ships on its own 
 | `mkcontract/Tool.h` | `mealkit-tool.txt` manifests and finding tools |
 | `mkcontract/Live.h`, `Json.h` | live connection info files (`build/live/<kind>-<pid>.json`), `live::kProtocol`, small JSON |
 | `mkcontract/Client.h` | live connection client (separate target `mkcontract_client`, sockets) |
+| `mkcontract/Preview.h`, `Events.h` | unsaved edits of a tool in the running games of a project, and the event stream of one; both wait for a game and connect again (in `mkcontract_client`) |
 | `mkcontract/Modules.h` | the `module.ps1 search -Tsv` lines |
-| `mkcontract/Write.h` | `--write` and `--undo-write` of the tools: a text file of assets changed after the tool's check, with a preview and undo |
+| `mkcontract/Write.h` | `--write` and `--undo-write` of the tools: a text file of assets changed after the tool's check, with a preview and undo; `--check-files`: the same check over what is there |
+| `mkcontract/Formats.h` | the files a project is made of ([docs/FORMATS.md](docs/FORMATS.md) writes them down), and what is wrong with one whatever its lines mean |
+| `mkcontract/Fuzz.h` | readers run on broken input, as a test or with libFuzzer |
 | `mkcontract/References.h` | `--uses`, `--rename-asset` and `--undo-rename` of the tools: every place in a project that names an asset, and renaming it in all of them |
 | `mkcontract/Coedit.h`, `CoeditSession.h` | co-edit ops on scene text and the ordering server's session (`CoeditSession.h` has its own `kProtocol` 2) |
 | `mkcontract/CoeditPaint.h` | what the brush strokes of a session made of the heightmaps, splat maps and scatter layers |
