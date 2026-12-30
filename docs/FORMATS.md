@@ -12,6 +12,7 @@ anything an older reader would get wrong does, and the new reader still takes th
 | `mealkit.project` | `project` | 1 | engine, tools | MkEditor, MkManager ([keys](CONTRACT.md#project-file)) |
 | [`assets/effects/*.fx`](#effects-fx) | `effect` | 2 | engine (`mkfx`) | MkFx |
 | [`assets/ui/*.ui`](#screens-ui), `theme.ui` | `ui` | 1 | engine (`mkui`) | MkUI |
+| `art/ui/tests/*.uitest` | `ui-test` | 1 | MkUI | MkUI ([manual](https://github.com/MealKit-Engine/MealKit-Docs/blob/main/manual/ui.md)) |
 | [`assets/*.events`](#sound-events-events) | `audio-events` | 3 | engine (`mkaudio`) | MkAudio |
 | [`*.table`](#tables-table), [`*.tuning`](#tuning-tuning) | `table`, `tuning` | 1 | engine | MkEditor |
 | [`tests/*.scenario`](#scenarios-scenario) | none | 1 | engine | MkQA |
@@ -93,7 +94,7 @@ property  = <keyword> <value> ...
 - Layers from low to high: the styles a style is made of, the style, later styles on the same line, the node's own lines. A later line of the same property replaces the earlier one
   (`shadow` lines as a set, `span` for each tag, `on` and `when` for each state and property).
 - Easings: a name (`linear`, `easeOut`, ...), `bezier(<x>,<y>,<x>,<y>)`, `spring(<swings>)` or `steps(<count>)`, without blanks.
-- `sound <press|focus|open|close|change> <event>` in a node plays a sound event at that moment (`-`: none). In `theme.ui` it is what every widget does that says nothing itself.
+- `sound <press|focus|open|close|change|refuse> <event>` in a node plays a sound event at that moment (`-`: none). In `theme.ui` it is what every widget does that says nothing itself.
 
 `theme.ui` has no board. Its lines: `color <name> #RRGGBB[AA]`, `number <name> <value>`, `paint <name> <fill ...>`, `shadow <name> <shadow ...>`, `font <name> <file>`,
 `fonts <language> <file> ...` (what a language takes missing characters from first), `image <name> <file>`, `map <name> <value> <text>`, `sound ...`, and `style` and `animate` blocks.
