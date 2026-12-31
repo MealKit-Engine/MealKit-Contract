@@ -1431,6 +1431,11 @@ void testReferences(const fs::path& root) {
     CHECK(rename("strings/ko.txt", "strings/ko-KR.txt").empty() && get("mealkit.project").find("language ko-KR\n") != std::string::npos && undo().empty());
 
     // A folder, with the settings that name it
+    // Import settings go with their file
+    put("assets/models/cup.glb", "x");
+    put("assets/models/cup.glb.import", "@format import 1\nscale 2\n");
+    CHECK(rename("models/cup.glb", "models/mug.glb").empty() && get("assets/models/mug.glb.import") == "@format import 1\nscale 2\n" &&
+          get("assets/models/cup.glb.import") == "(none)" && undo().empty() && get("assets/models/cup.glb.import") != "(none)");
     CHECK(rename("models/props", "models/things").empty() && get("assets/models/things/old/barrel.glb") == "x" && !pathExists(joinPath(folder, "assets/models/props")));
     CHECK(get("mealkit.project").find("packInclude models/things models/tree.glb\nwebChunks models/things/* sounds\n") != std::string::npos);
     CHECK(get("assets/scenes/a.scene").find("field model models/things/crate.glb\r\n") != std::string::npos && get("view/Hud.cpp").find("load(\"models/props/\"") != std::string::npos);
