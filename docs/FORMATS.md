@@ -19,6 +19,7 @@ anything an older reader would get wrong does, and the new reader still takes th
 | [`*.rec`](#input-recordings-rec) | binary | 3 | engine | MkQA |
 | [`bugreports/*.zip`, `crash/*.zip`](#report-zips) | none | 1 | MkQA, MkEditor | the game writes them |
 | `*.scene`, `*.prefab`, `*.scatter` | `scene`, `prefab`, `scatter` | 6, 2, 1 | engine, MkRender | MkRender (`tool/SceneFile.h`, `tool/Prefab.h`; the lines of a scene: [co-edit ops](CONTRACT.md#co-edit-ops)) |
+| [`<model or picture>.import`](#import-settings-import) | `import` | 1 | engine | MkRender |
 | `*.bindings`, `*.feedback`, `*.anim`, `*.cutscene`, `*.compose` | the ending | 1 | engine | MkEditor; [lines like a tuning file or a table](#tables-table) |
 | `*.dialogue`, `*.quest` | the ending | 1 | source modules | text editor, MkEditor |
 | `assets/strings/<language>.txt` | `strings` | 1 | engine | `<key> = <text>` lines |
@@ -27,6 +28,24 @@ anything an older reader would get wrong does, and the new reader still takes th
 In the descriptions below `<x>` stands for a value, `[x]` for one that may be left out, `a|b` for a choice, and `...` for more of the same. Numbers use `.` and no thousands separators,
 whatever the language of the PC. A path is one below `assets` with `/`. "Left out with a message" means the reader goes on with the rest of the file; the check command counts
 such a line as an error.
+
+## Import settings (`.import`)
+
+A text file next to a model or a picture, named after it (`models/crate.glb.import`). Without one the file is imported as it is. Every line may be left out:
+
+```
+@format import 1
+collision box                      hull (default) | box | sphere | capsule | mesh | none
+box <x y z> <size x y z> [<rotation x y z>]     shapes placed by hand, which replace the choice above
+sphere <x y z> <radius>
+capsule <x y z> <radius> <height> [<rotation x y z>]
+scale <factor>                     multiplies every length of a model, 0.001..1000
+lods off                           no simpler versions of a model for far away
+texturesize <pixels>               textures at most this wide and high, 64..16384 (the one line a picture can have)
+attach <name> <x y z> <rotation x y z> <joint>  a named place on a joint; the joint's name is the rest of the line
+```
+
+Lengths are meters after the scale, rotations degrees. Renaming or moving the model or picture takes the file along.
 
 ## Effects (`.fx`)
 
