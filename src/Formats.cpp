@@ -37,6 +37,7 @@ const std::vector<Format>& formats() {
         {"*.scene", "assets", "scene", 6, "MkRender", "Scenes"},
         {"*.prefab", "assets", "prefab", 2, "MkRender", "Objects placed together"},
         {"*.scatter", "assets", "scatter", 1, "MkRender", "Things scattered over a terrain"},
+        {"*.import", "assets", "import", 1, "MkRender", "Import settings of a model or picture"},
         {"*.table", "assets", "table", 1, "MkEditor", "Rows of game data"},
         {"*.tuning", "assets", "tuning", 1, "MkEditor", "Values of the game's tuning struct"},
         {"*.bindings", "assets", "bindings", 1, "MkEditor", "Input actions and their keys"},
