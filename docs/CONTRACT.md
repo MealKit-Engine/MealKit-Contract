@@ -55,7 +55,7 @@ A tool changes one text file of its own kinds for a script or an AI agent (MealK
 | MkUI | `.ui` |
 | MkFx | `.fx` |
 | MkAudio | `sounds.events` |
-| MkEditor | `.table` (checked with the game code built for the editor; without a build only the lines are) |
+| MkEditor | `.table` (checked with the game code built for the editor; without a build only the lines are). From engine 0.9.82 also `.bindings`, `.feedback`, `.anim`, `.cutscene` and `.compose`, with the readers of the game |
 | MkQA | `.scenario`: these are in the project's `tests` folder, so `<file under assets>` is one under `tests` there |
 
 - `--from` holds the whole new text. The tool reads it as the game would: an **error** the file didn't have before stops the change, a warning is only said.
