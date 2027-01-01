@@ -1392,6 +1392,14 @@ void testReferences(const fs::path& root) {
     CHECK((assetsNamedBy(folder, "effects/fire/big.fx") == std::vector<std::string>{"effects/spark.fx"}));
     CHECK((assetsNamedBy(folder, "ui/shop/item.ui") == std::vector<std::string>{"fonts/Body.ttf", "ui/components/c.ui"}));
     CHECK(assetsNamedBy(folder, "models/gone.glb").empty());
+    { // an avatar is a .glb by another name: what its JSON names is found
+        std::string json = R"({"extras":{"mealkit_surface":"models/tree.glb"},"images":[{"uri":"tree.glb"}]})";
+        while (json.size() % 4) json += ' ';
+        const auto number = [](size_t v) { const unsigned n = static_cast<unsigned>(v); return std::string(reinterpret_cast<const char*>(&n), 4); };
+        put("assets/models/hero.vrm", "glTF" + number(2) + number(20 + json.size()) + number(json.size()) + "JSON" + json);
+        CHECK(assetsNamedBy(folder, "models/hero.vrm") == std::vector<std::string>{"models/tree.glb"});
+        std::filesystem::remove(joinPath(folder, "assets/models/hero.vrm"));
+    }
 
     // A path, everywhere, with line ends and the BOM as they were
     AssetRename plan = planRename(folder, "models/tree.glb", "models/nature/oak.glb");
