@@ -493,8 +493,9 @@ Backslash, newline, return and tab inside a part are written `\\ \n \r \t`. Line
 Lines only the scene editor uses (the engine keeps them and plays the scene the same without them):
 
 - `layer <name>`: the layer the object is in; an object without the line is in its parent's layer.
-- `prefab <instance> <item> <file>`: the object was placed from a prefab. `<file>` is its asset path, `<item>` the object's id in that file, `<instance>` a number the objects placed together share (the id one of them got). Everything the object has is still in its own lines.
+- `prefab <instance> <item> <file>`: the object was placed from a prefab (or a scene, below). `<file>` is its asset path, `<item>` the object's id in that file, `<instance>` a number the objects placed together share (the id one of them got). Everything the object has is still in its own lines.
 - `override <name>`: this value was changed on the object, so a new version of the prefab leaves it alone. `<name>` is a key of the entity (`position`, `color`...) or `field:<path>`; `removed:<item>` says that this object of the prefab was deleted from the instance.
+- A scene placed in another scene has the same lines, with a `.scene` as `<file>`. Its top objects are under one object of the kind `group`, whose `<item>` is 4294967295 and which the smaller file doesn't have; no object of a file may have that id. The smaller scene's header isn't taken over. Scenes written by hand or by another tool need the group as well; `MkRender --update-prefabs <project>` brings the objects up to date after a smaller file changed.
 
 An op's inverse (what undo sends): `set` back to the old value, or `unset` if the line wasn't there; `create` of an entity is `delete`; `delete` is a `create` of the entity's text in front of `Doc::nextId(id)`; `move` back in front of the old next entity.
 
