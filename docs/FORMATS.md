@@ -44,6 +44,7 @@ lods off                           no simpler versions of a model for far away
 texturesize <pixels>               textures at most this wide and high, 64..16384 (the one line a picture can have)
 attach <name> <x y z> <rotation x y z> <joint>  a named place on a joint; the joint's name is the rest of the line
 animations <file>                  a model whose clips this one plays too: a path below assets, the rest of the line; up to 64 such lines
+material <file.material> <material name>        one material of the model (its name is the rest of the line) is drawn with that material instance, the others stay
 ```
 
 Lengths are meters after the scale, rotations degrees. Renaming or moving the model or picture takes the file along.
