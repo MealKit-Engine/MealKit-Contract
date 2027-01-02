@@ -1491,6 +1491,11 @@ void testReferences(const fs::path& root) {
     put("modules/health/assets/ui/part.ui", "x\n");
     CHECK(count("modules/health/ui/part.ui", Kind::Path) == 1 && planRename(folder, "ui/shop/item.ui", "ui/shop/thing.ui").left().size() == 1);
     CHECK(!planRename(folder, "modules/health/ui/part.ui", "modules/health/ui/piece.ui").error.empty());
+    // The same word in the code of a module that module.ps1 copied in isn't listed; in the project's own module it is
+    put("modules/health/tests/T.cpp", "load(\"spark\");\n");
+    const int maybes = count("effects/spark.fx", Kind::Maybe);
+    put("modules/health/module.files", "source engine health 1.0.0\n");
+    CHECK(count("effects/spark.fx", Kind::Maybe) == maybes - 1);
 
     // Names that can't be
     for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{

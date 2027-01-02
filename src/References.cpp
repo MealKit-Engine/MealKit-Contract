@@ -104,6 +104,7 @@ struct ProjectFile {
     std::string path;   // from the project folder
     std::string asset;  // as texts name it. Empty: not an asset
     std::string module; // the source module it belongs to
+    bool installed = false; // a file of a module that module.ps1 copied in (it has a module.files)
 };
 
 // Every file below a folder with '/', links to folders not followed, .git and the like left out
@@ -137,9 +138,11 @@ std::vector<ProjectFile> projectFiles(const std::string& project) {
     const auto notBuilt = [](const std::string& name) { return name != "build" && name != "export" && name != "third_party" && name != "node_modules"; };
     for (const std::string& m : modules) {
         const std::string folder = std::string(kModules) + m + "/", assets = folder + std::string(kAssets);
+        std::error_code ignored;
+        const bool installed = fs::exists(root / "modules" / pathOf(m) / "module.files", ignored);
         walk(root / "modules" / pathOf(m), folder, notBuilt, [&](const std::string& p) {
             const bool asset = startsWith(p, assets);
-            if (asset || otherName(p)) out.push_back({p, asset ? folder + p.substr(assets.size()) : std::string(), m});
+            if (asset || otherName(p)) out.push_back({p, asset ? folder + p.substr(assets.size()) : std::string(), m, installed});
         });
     }
     walk(root, {}, [&](const std::string& name) { return notBuilt(name) && name != "assets" && name != "modules"; },
@@ -515,6 +518,8 @@ void addUses(const ProjectFile& file, const std::string& text, const std::vector
     size_t at = 0;
     int line = 1;
     for (const Hit& h : hits) {
+        // A word in an installed module's code ("main" in its tests) isn't the project's asset: nothing to change or to check
+        if (h.kind == AssetUse::Kind::Maybe && file.installed && codeName(file.path)) continue;
         AssetUse use{h.kind, file.path, 0, {}, h.asset, {}};
         if (glb) {
             use.text = text.substr(h.at, h.size);
