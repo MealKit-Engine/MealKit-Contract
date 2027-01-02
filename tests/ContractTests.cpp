@@ -1359,6 +1359,7 @@ void testReferences(const fs::path& root) {
     put("assets/effects/spark.fx", "count 1\ntexture textures/dot.png\nshader rings\n");
     put("assets/effects/fire/big.fx", "base spark\n  sound spark\n");
     put("assets/game.feedback", "reaction Hit\n  sound spark\n  effect spark\n  decal textures/dot.png\n");
+    put("assets/cutscenes/meet.cutscene", "@format cutscene 2\nactor spark models/props/crate.glb\nsound 1 spark\neffect 2 spark for 3 at spark\n");
     put("assets/shaders/rings.particle.hlsl", "#include \"noise.hlsl\"\n");
     put("assets/shaders/noise.hlsl", "// textures/dot.png\n//@param data dot textures/dot.png\n");
     put("assets/textures/dot.png", "x");
@@ -1381,10 +1382,10 @@ void testReferences(const fs::path& root) {
 
     // Finding
     CHECK(count("models/tree.glb", Kind::Path) == 4 && count("models/tree.glb", Kind::Comment) == 4 && count("assets/models/tree.glb", Kind::Path) == 4);
-    CHECK(count("effects/spark.fx", Kind::Name) == 4 && count("effects/spark.fx", Kind::Maybe) == 2 && count("effects/spark.fx", Kind::Path) == 0);
+    CHECK(count("effects/spark.fx", Kind::Name) == 5 && count("effects/spark.fx", Kind::Maybe) == 2 && count("effects/spark.fx", Kind::Path) == 0);
     CHECK(count("fonts/Body.ttf", Kind::Name) == 3);
     CHECK(count("sounds/hit one.wav", Kind::Path) == 1);
-    CHECK(count("models/props", Kind::Path) == 3 && count("models/props", Kind::Maybe) == 1); // the scene, two settings; the code puts a path together
+    CHECK(count("models/props", Kind::Path) == 4 && count("models/props", Kind::Maybe) == 1); // the scene, two settings; the code puts a path together
     CHECK(count("models/gone.glb", Kind::Path) == 0);
     for (const AssetUse& u : assetUses(folder, "models/tree.glb"))
         if (u.file == "assets/tables/things.table") CHECK(u.line == 2 && u.text == "model models/tree.glb" && u.asset == "models/tree.glb" && u.byHand.empty());

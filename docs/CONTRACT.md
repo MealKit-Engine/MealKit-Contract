@@ -120,7 +120,7 @@ and scripts. Not in `build`, `export`, `third_party` and folders that start with
 
 | Asset | Its short name is read in |
 |---|---|
-| `effects/<name>.fx` | `effect` in `.feedback`, `base` in `.fx`, a field called `effect` or `...Effect` in tables, tuning, scenes and prefabs |
+| `effects/<name>.fx` | `effect` in `.feedback`, `effect <seconds> <name>` in `.cutscene`, `base` in `.fx`, a field called `effect` or `...Effect` in tables, tuning, scenes and prefabs |
 | `cutscenes/<name>.cutscene` | a field called `cutscene` or `...Cutscene` in the same files |
 | `fonts/<name>.ttf`, `.otf`, `.ttc` | `font` in `.ui` |
 | `shaders/<name>.particle.hlsl` | `shader` in `.fx` |

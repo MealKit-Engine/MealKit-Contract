@@ -5,7 +5,7 @@
 #   mkcontract          text files, user folder, tool manifests, live connection info, module list, co-edit ops, writing asset files, asset references (standard library only)
 #   mkcontract_client   live connection client (sockets). Tools link it; the engine doesn't
 cmake_minimum_required(VERSION 3.25)
-project(mkcontract VERSION 0.21.3 LANGUAGES CXX)
+project(mkcontract VERSION 0.22.0 LANGUAGES CXX)
 
 # Built on its own with clang or GCC: compiles through ccache and links with lld, where they are installed. A host project sets its own.
 # Objects fit any folder this repository is checked out to (a git worktree, another machine), so paths are hashed relative to it and no

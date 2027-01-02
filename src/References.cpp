@@ -340,9 +340,9 @@ void findNames(const std::string& file, std::string_view text, const Targets& ta
         }
         return;
     }
-    const bool fx = endsWith(file, ".fx"), feedback = endsWith(file, ".feedback"), ui = endsWith(file, ".ui");
+    const bool fx = endsWith(file, ".fx"), feedback = endsWith(file, ".feedback"), ui = endsWith(file, ".ui"), cutscene = endsWith(file, ".cutscene");
     const bool values = endsWithAny(file, {".table", ".tuning", ".scene", ".prefab"});
-    if (file == "mealkit.project" || fx || feedback || ui || values)
+    if (file == "mealkit.project" || fx || feedback || ui || cutscene || values)
         eachLine(text, [&](const Line& line) {
             const Words words(line);
             const auto& w = words.list;
@@ -355,6 +355,8 @@ void findNames(const std::string& file, std::string_view text, const Targets& ta
                 else if (key == "shader") add("particle shader", w[1].first, w[1].second);
             } else if (feedback) {
                 if (key == "effect") add("effect", w[1].first, w[1].second);
+            } else if (cutscene) { // "effect 2 spark for 3 at Mina"
+                if (key == "effect" && w.size() > 2) add("effect", w[2].first, w[2].second);
             } else if (ui) { // "font Name", also inside the line of a text style
                 for (size_t i = 0; i + 1 < w.size(); ++i)
                     if (w[i].second == "font")
