@@ -20,7 +20,8 @@ anything an older reader would get wrong does, and the new reader still takes th
 | [`bugreports/*.zip`, `crash/*.zip`](#report-zips) | none | 1 | MkQA, MkEditor | the game writes them |
 | `*.scene`, `*.prefab`, `*.scatter` | `scene`, `prefab`, `scatter` | 6, 2, 1 | engine, MkRender | MkRender (`tool/SceneFile.h`, `tool/Prefab.h`; the lines of a scene: [co-edit ops](CONTRACT.md#co-edit-ops)) |
 | [`<model or picture>.import`](#import-settings-import) | `import` | 1 | engine | MkRender |
-| `*.bindings`, `*.feedback`, `*.anim`, `*.cutscene`, `*.compose` | the ending | 1 | engine | MkEditor; [lines like a tuning file or a table](#tables-table) |
+| `*.cutscene` | `cutscene` | 2 (actors, objects, sounds, effects and subtitles on the timeline; written only when a file has any) | engine | MkEditor; [lines like a tuning file or a table](#tables-table), described in module-asset's `Cutscene.h` |
+| `*.bindings`, `*.feedback`, `*.anim`, `*.compose` | the ending | 1 | engine | MkEditor; [lines like a tuning file or a table](#tables-table) |
 | `*.dialogue`, `*.quest` | the ending | 1 | source modules | text editor, MkEditor |
 | `assets/strings/<language>.txt` | `strings` | 1 | engine | `<key> = <text>` lines |
 | `profiles/*.profile`, `qa/settings.txt` | `profile`, `qa-settings` | 1 | MkEditor, MkQA | `key value` lines |
